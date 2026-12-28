@@ -757,8 +757,15 @@ void EraseStorage(not_null<Main::Account*> account) {
 void EraseDomainStorage(
 		not_null<Main::Domain*> domain,
 		const QString &dataName) {
+	auto indices = base::flat_set<int>();
 	for (auto i = 0; i != Main::Domain::kPremiumMaxAccounts; ++i) {
-		auto account = Main::Account(domain, dataName, i);
+		indices.emplace(i);
+	}
+	for (const auto &[index, account] : domain->accounts()) {
+		indices.emplace(index);
+	}
+	for (const auto index : indices) {
+		auto account = Main::Account(domain, dataName, index);
 		EraseStorage(&account);
 	}
 	Storage::details::Sync();
