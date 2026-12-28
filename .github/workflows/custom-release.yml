@@ -206,7 +206,14 @@ jobs:
       - name: Free disk space
         shell: pwsh
         run: |
-          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "C:\Program Files\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL", "C:\ghcup", "C:\cabal", "C:\vcpkg" -Recurse -Force -ErrorAction SilentlyContinue
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('Disk free: {0:N1} GB -> {1:N1} GB' -f $before, ((Get-PSDrive C).Free / 1GB))
           exit 0
 
       - name: Prepare build directory
@@ -232,6 +239,9 @@ jobs:
           DOCPATH="$TBUILD/$REPO_NAME/docs/building-win.md"
           SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
           echo "SDK=$SDK" >> "$GITHUB_ENV"
+          # Disable huge vc140.pdb generation during Qt/library builds to prevent C2471 & disk exhaustion.
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
+          sed -i '/CMAKE_${lang}_FLAGS_RELWITHDEBINFO_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
           echo "$(sha256sum "$TBUILD/$REPO_NAME/$PREPARE_PATH" | awk '{ print $1 }')-$SDK" | sha256sum | awk '{ print "CACHE_KEY="$1 }' >> "$GITHUB_ENV"
           git config --global user.email "actions@users.noreply.github.com"
           git config --global user.name "GitHub Actions"
@@ -253,16 +263,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.TBUILD }}\ThirdParty
-          key: win-x64-third-party-${{ env.CACHE_KEY }}
-          restore-keys: win-x64-third-party-
+          key: win-x64-third-party-v2-${{ env.CACHE_KEY }}
+          restore-keys: win-x64-third-party-v2-
 
       - name: Restore Libraries cache
         id: cache-win-libs
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.LibrariesPath }}
-          key: win-x64-release-libs-${{ env.CACHE_KEY }}
-          restore-keys: win-x64-release-libs-
+          key: win-x64-release-libs-v2-${{ env.CACHE_KEY }}
+          restore-keys: win-x64-release-libs-v2-
 
       - name: Prepare Release Libraries
         run: |
@@ -271,23 +281,22 @@ jobs:
           %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
 
       - name: Free up disk space
-        if: always()
         shell: bash
         run: bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*' || true
 
       - name: Save ThirdParty cache
-        if: always() && steps.cache-win-third-party.outputs.cache-hit != 'true'
+        if: steps.cache-win-third-party.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.TBUILD }}\ThirdParty
-          key: win-x64-third-party-${{ env.CACHE_KEY }}
+          key: win-x64-third-party-v2-${{ env.CACHE_KEY }}
 
       - name: Save Libraries cache
-        if: always() && steps.cache-win-libs.outputs.cache-hit != 'true'
+        if: steps.cache-win-libs.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.LibrariesPath }}
-          key: win-x64-release-libs-${{ env.CACHE_KEY }}
+          key: win-x64-release-libs-v2-${{ env.CACHE_KEY }}
 
       - name: Configure & Build Release Telegram.exe (x64)
         env:
