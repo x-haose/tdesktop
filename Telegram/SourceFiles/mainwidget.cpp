@@ -1989,6 +1989,10 @@ PeerData *MainWidget::peer() const {
 	return _history->peer();
 }
 
+MessageIdsList MainWidget::selectedMessages() const {
+	return _history ? _history->getSelectedItems() : MessageIdsList();
+}
+
 Ui::ChatTheme *MainWidget::customChatTheme() const {
 	if (_mainSection) {
 		if (const auto custom = _mainSection->customChatTheme()) {

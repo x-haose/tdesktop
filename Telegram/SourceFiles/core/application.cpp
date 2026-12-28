@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/application.h"
 
+#include "ai_bridge/ai_bridge_server.h"
 #include "data/data_abstract_structure.h"
 #include "data/data_channel.h"
 #include "data/data_forum.h"
@@ -294,6 +295,7 @@ Application::~Application() {
 	// Domain::finish() and there is a violation on Ensures(started()).
 	closeAdditionalWindows();
 
+	AiBridge::Stop();
 	_private->proxyRotation = nullptr;
 	_domain->finish();
 	MTP::WebProxy::Transport::Shutdown();
@@ -459,6 +461,7 @@ void Application::run() {
 	DEBUG_LOG(("Application Info: window created..."));
 
 	startDomain();
+	AiBridge::Start();
 	startTray();
 
 	_lastActivePrimaryWindow->firstShow();

@@ -2336,7 +2336,8 @@ bool AppendSimpleBlock(
 		const QString &wrapData = QString(),
 		int emptyLinesBefore = 0) {
 	if (wrap != EntityType::Invalid) {
-		block.entities.push_back(
+		block.entities.insert(
+			block.entities.begin(),
 			EntityInText(wrap, 0, int(block.text.size()), wrapData));
 	}
 	TextUtilities::Trim(block);

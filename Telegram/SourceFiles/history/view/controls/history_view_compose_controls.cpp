@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
 
+#include "ai_bridge/ai_bridge_markdown.h"
+#include "ai_bridge/ai_bridge_settings.h"
 #include "api/api_chat_participants.h"
 #include "api/api_compose_with_ai.h"
 #include "api/api_forward_reply.h"
@@ -2379,8 +2381,58 @@ void ComposeControls::offerRichPaste(not_null<const QMimeData*> data) {
 	const auto session = &_show->session();
 	if (!_history
 		|| !_pasteToastParent
-		|| !canShowRichEditor()
 		|| isEditingMessage()) {
+		return;
+	}
+	if (AiBridge::AutoMarkdownPasteEnabled()
+		&& !PasteAsPlainTextRequested()) {
+		if (auto converted = AiBridge::PasteMimeToTelegramText(
+				session,
+				data)) {
+			const auto was = _field->getTextWithTags();
+			const auto cursor = _field->textCursor();
+			const auto position = cursor.position();
+			const auto anchor = cursor.anchor();
+			const auto from = std::min(position, anchor);
+			const auto till = std::max(position, anchor);
+			const auto textFrom = int(
+				_field->getTextWithTagsPart(0, from).text.size());
+			const auto textTill = int(
+				_field->getTextWithTagsPart(0, till).text.size());
+			const auto tail = cursor.document()->characterCount() - till;
+			crl::on_main(_wrap.get(), [=, converted = std::move(*converted)] {
+				const auto rawPasted = _field->getTextWithTags();
+				const auto parent = _pasteToastParent.data();
+				if (rawPasted == was || !parent) {
+					return;
+				}
+				const auto formatted = ChatHelpers::TextWithTagsReplaced(
+					was,
+					textFrom,
+					textTill,
+					converted);
+				_field->setTextWithTags(formatted);
+				_field->setCursorPosition(
+					_field->textCursor().document()->characterCount() - tail);
+				ChatHelpers::ShowRichPasteToast({
+					.session = session,
+					.parent = parent,
+					.cancel = _field->changes(),
+					.offer = ChatHelpers::RichPasteOffer::Plain,
+					.action = crl::guard(_wrap.get(), [=] {
+						if (_field->getTextWithTags() == formatted) {
+							_field->setTextWithTags(rawPasted);
+							_field->setCursorPosition(
+								_field->textCursor().document()->characterCount()
+									- tail);
+						}
+					}),
+				});
+			});
+			return;
+		}
+	}
+	if (!canShowRichEditor()) {
 		return;
 	}
 	const auto decision = ChatHelpers::MimeDataRichPasteOffer(

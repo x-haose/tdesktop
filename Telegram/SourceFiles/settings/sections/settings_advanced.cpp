@@ -7,6 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_advanced.h"
 
+#include "ai_bridge/ai_bridge_installer.h"
+#include "ai_bridge/ai_bridge_server.h"
+#include "ai_bridge/ai_bridge_settings.h"
+#include "ai_bridge/ai_bridge_waiter.h"
 #include "api/api_global_privacy.h"
 #include "apiwrap.h"
 #include "base/platform/base_platform_custom_app_icon.h"
@@ -28,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "export/export_manager.h"
 #include "info/downloads/info_downloads_widget.h"
 #include "info/info_memento.h"
+#include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -48,6 +53,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tray.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/single_choice_box.h"
+#include "ui/widgets/fields/input_field.h"
+
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 #include "ui/gl/gl_detection.h"
 #include "ui/layers/generic_box.h"
 #include "ui/platform/ui_platform_window.h"
@@ -1331,6 +1340,582 @@ void BuildExportSection(SectionBuilder &builder) {
 	});
 }
 
+[[nodiscard]] QString AiBridgeTr(
+		const QString &zhHans,
+		const QString &zhHant,
+		const QString &en) {
+	const auto id = Lang::GetInstance().id().toLower();
+	const auto base = Lang::GetInstance().baseId().toLower();
+	const auto combined = id + ' ' + base;
+	if (combined.contains(u"hant"_q)
+		|| combined.contains(u"tw"_q)
+		|| combined.contains(u"hk"_q)) {
+		return zhHant;
+	} else if (combined.contains(u"hans"_q)
+		|| combined.contains(u"cn"_q)
+		|| id.startsWith(u"zh"_q)
+		|| base.startsWith(u"zh"_q)) {
+		return zhHans;
+	}
+	return en;
+}
+
+void BuildAiBridgeSection(SectionBuilder &builder) {
+	const auto controller = builder.controller();
+	if (!controller) {
+		return;
+	}
+
+	builder.addDivider();
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"advanced/ai_bridge"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"AI 桥接 (MCP)"_q,
+			u"AI 橋接 (MCP)"_q,
+			u"AI Bridge (MCP)"_q)),
+		.keywords = {
+			u"ai"_q,
+			u"mcp"_q,
+			u"bridge"_q,
+			u"markdown"_q,
+			u"桥接"_q,
+			u"橋接"_q,
+		},
+	});
+
+	const auto enableToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_enable"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"启用本地 MCP 服务"_q,
+			u"啟用本機 MCP 服務"_q,
+			u"Enable Local MCP Server"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::Enabled()),
+		.keywords = { u"ai"_q, u"mcp"_q, u"server"_q, u"服务"_q, u"服務"_q },
+	});
+	if (enableToggle) {
+		enableToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::Enabled());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetEnabled(value);
+			AiBridge::Reload();
+		}, enableToggle->lifetime());
+	}
+
+	const auto urlLabel = [] {
+		return AiBridge::IsRunning()
+			? AiBridge::ActiveMcpUrl()
+			: AiBridgeTr(u"已停止"_q, u"已停止"_q, u"Stopped"_q);
+	};
+	builder.addButton({
+		.id = u"advanced/ai_bridge_install_clients"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"一键接入 AI 客户端（插件 / MCP）"_q,
+			u"一鍵接入 AI 客戶端（插件 / MCP）"_q,
+			u"One-Click Connect AI Clients (Plugin / MCP)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				box->setTitle(rpl::single(AiBridgeTr(
+					u"一键接入 AI 客户端"_q,
+					u"一鍵接入 AI 客戶端"_q,
+					u"Connect AI Clients"_q)));
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					rpl::single(AiBridgeTr(
+						u"点击对应客户端即可自动安装插件或写入全局 MCP 配置（自动备份原配置，不覆盖其他服务器）。再次点击可更新或移除："_q,
+						u"點擊對應客戶端即可自動安裝插件或寫入全局 MCP 設定（自動備份原設定，不覆蓋其他伺服器）。再次點擊可更新或移除："_q,
+						u"Click a client to install the plugin or merge MCP config (backs up existing file automatically):"_q)),
+					st::boxLabel));
+				const auto clients = AiBridge::DetectAiClients();
+				for (const auto &client : clients) {
+					const auto statusText = client.installed
+						? AiBridgeTr(u"已安装"_q, u"已安裝"_q, u"Installed"_q)
+						: client.appDetected
+						? AiBridgeTr(u"未安装（已检测到）"_q, u"未安裝（已偵測到）"_q, u"Detected"_q)
+						: AiBridgeTr(u"未检测到"_q, u"未偵測到"_q, u"Not detected"_q);
+					const auto rowBtn = box->addRow(
+						object_ptr<Ui::SettingsButton>(
+							box,
+							rpl::single(u"%1  ·  %2"_q.arg(client.name, statusText)),
+							st::settingsButtonNoIcon));
+					rowBtn->setClickedCallback([=, kind = client.kind, name = client.name, wasInstalled = client.installed] {
+						if (wasInstalled) {
+							controller->show(Box([=](not_null<Ui::GenericBox*> confirm) {
+								confirm->setTitle(rpl::single(name));
+								confirm->addRow(object_ptr<Ui::FlatLabel>(
+									confirm,
+									rpl::single(AiBridgeTr(
+										u"已检测到该客户端的 Telegram Bridge 配置，请选择更新配置或移除："_q,
+										u"已偵測到該客戶端的 Telegram Bridge 設定，請選擇更新設定或移除："_q,
+										u"Telegram Bridge is already installed for this client. Update or remove?"_q)),
+									st::boxLabel));
+								confirm->addButton(rpl::single(AiBridgeTr(
+									u"更新配置"_q,
+									u"更新設定"_q,
+									u"Update"_q)), [=] {
+									const auto r = AiBridge::InstallForClient(kind);
+									confirm->closeBox();
+									box->closeBox();
+									controller->showToast(r.ok
+										? AiBridgeTr(u"已更新 %1 配置"_q, u"已更新 %1 設定"_q, u"Updated %1"_q).arg(name)
+										: r.message);
+								});
+								confirm->addButton(rpl::single(AiBridgeTr(
+									u"移除"_q,
+									u"移除"_q,
+									u"Remove"_q)), [=] {
+									const auto r = AiBridge::UninstallForClient(kind);
+									confirm->closeBox();
+									box->closeBox();
+									controller->showToast(r.ok
+										? AiBridgeTr(u"已移除 %1 配置"_q, u"已移除 %1 設定"_q, u"Removed from %1"_q).arg(name)
+										: r.message);
+								});
+								confirm->addLeftButton(tr::lng_cancel(), [=] {
+									confirm->closeBox();
+								});
+							}));
+						} else {
+							const auto r = AiBridge::InstallForClient(kind);
+							box->closeBox();
+							controller->showToast(r.ok
+								? (kind == AiBridge::AiClientKind::Antigravity
+									? AiBridgeTr(
+										u"已安装 Antigravity 插件（如未自动启用，请在 Antigravity 插件页打开）"_q,
+										u"已安裝 Antigravity 插件（若未自動啟用，請在 Antigravity 插件頁開啟）"_q,
+										u"Installed Antigravity plugin (enable in Plugins if needed)"_q)
+									: AiBridgeTr(
+										u"已一键接入 %1"_q,
+										u"已一鍵接入 %1"_q,
+										u"Connected %1"_q).arg(name))
+								: r.message);
+						}
+					});
+				}
+				box->addButton(tr::lng_close(), [=] {
+					box->closeBox();
+				});
+			}));
+		},
+		.keywords = { u"ai"_q, u"mcp"_q, u"plugin"_q, u"antigravity"_q, u"claude"_q, u"cursor"_q, u"codex"_q, u"插件"_q, u"安装"_q, u"安裝"_q, u"接入"_q },
+	});
+
+	const auto personaModeLabel = [] {
+		const auto cfg = AiBridge::ReadPersonaConfig();
+		if (cfg.mode == u"custom"_q) {
+			return AiBridgeTr(u"自定义"_q, u"自訂"_q, u"Custom"_q);
+		} else if (cfg.mode == u"default"_q) {
+			return AiBridgeTr(u"默认"_q, u"預設"_q, u"Default"_q);
+		}
+		return AiBridgeTr(u"智能学习"_q, u"智慧學習"_q, u"Smart Learn"_q);
+	};
+	builder.addButton({
+		.id = u"advanced/ai_bridge_reply_persona"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"AI 回复语气与人设"_q,
+			u"AI 回覆語氣與人設"_q,
+			u"AI Reply Style & Persona"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(rpl::empty)
+			| rpl::then(AiBridge::PersonaChanges())
+			| rpl::map(personaModeLabel),
+		.onClick = [=] {
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				const auto cfg = AiBridge::ReadPersonaConfig();
+				const auto selectedMode = std::make_shared<QString>(cfg.mode);
+				box->setTitle(rpl::single(AiBridgeTr(
+					u"AI 回复语气与人设"_q,
+					u"AI 回覆語氣與人設"_q,
+					u"AI Reply Style & Persona"_q)));
+				box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					rpl::single(AiBridgeTr(
+						u"选择 AI 拟草稿或自动回复时的语气策略（与插件 persona.json 实时同步）："_q,
+						u"選擇 AI 擬草稿或自動回覆時的語氣策略（與插件 persona.json 即時同步）："_q,
+						u"Choose how AI matches your tone when drafting or replying (synced with plugin persona.json):"_q)),
+					st::boxLabel));
+
+				const auto group = std::make_shared<Ui::RadiobuttonGroup>(
+					cfg.mode == u"default"_q ? 1 : cfg.mode == u"custom"_q ? 2 : 0);
+				box->addRow(
+					object_ptr<Ui::Radiobutton>(
+						box,
+						group,
+						0,
+						AiBridgeTr(
+							u"智能学习（推荐）：自动学习号主在该会话的真实语气、长度与习惯"_q,
+							u"智慧學習（推薦）：自動學習號主在該會話的真實語氣、長度與習慣"_q,
+							u"Smart Learning (Recommended): learn owner's real tone & habits per chat"_q),
+						st::defaultBoxCheckbox),
+					st::boxRowPadding);
+				box->addRow(
+					object_ptr<Ui::Radiobutton>(
+						box,
+						group,
+						1,
+						AiBridgeTr(
+							u"默认模式：标准清晰、自然礼貌的 AI 助手语气"_q,
+							u"預設模式：標準清晰、自然禮貌的 AI 助手語氣"_q,
+							u"Default: standard clear, polite assistant tone"_q),
+						st::defaultBoxCheckbox),
+					st::boxRowPadding);
+				box->addRow(
+					object_ptr<Ui::Radiobutton>(
+						box,
+						group,
+						2,
+						AiBridgeTr(
+							u"自定义模式：按下方自定义语气 / 人设规则回复"_q,
+							u"自訂模式：按下方自訂語氣 / 人設規則回覆"_q,
+							u"Custom: follow custom tone / persona prompt below"_q),
+						st::defaultBoxCheckbox),
+					st::boxRowPadding);
+
+				group->setChangedCallback([=](int value) {
+					*selectedMode = (value == 1)
+						? u"default"_q
+						: (value == 2)
+						? u"custom"_q
+						: u"smart"_q;
+				});
+
+				const auto combineCheck = box->addRow(
+					object_ptr<Ui::Checkbox>(
+						box,
+						AiBridgeTr(
+							u"自定义模式同时结合号主上下文智能学习"_q,
+							u"自訂模式同時結合號主上下文智慧學習"_q,
+							u"Blend custom persona with per-chat smart learning"_q),
+						cfg.combineCustomWithSmart,
+						st::defaultBoxCheckbox),
+					st::boxRowPadding);
+
+				const auto field = box->addRow(
+					object_ptr<Ui::InputField>(
+						box,
+						st::defaultInputField,
+						Ui::InputField::Mode::MultiLine,
+						rpl::single(AiBridgeTr(
+							u"自定义语气 / 人设（例：简短口语、不用句号、直接说重点、不加表情）"_q,
+							u"自訂語氣 / 人設（例：簡短口語、不用句號、直接說重點、不加表情）"_q,
+							u"Custom persona prompt (e.g. concise, casual, no emoji, direct)"_q)),
+						cfg.customPrompt),
+					st::boxPadding);
+
+				box->addButton(tr::lng_settings_save(), [=] {
+					auto updated = AiBridge::ReadPersonaConfig();
+					updated.mode = *selectedMode;
+					updated.combineCustomWithSmart = combineCheck->checked();
+					updated.customPrompt = field->getLastText().trimmed();
+					AiBridge::SavePersonaConfig(updated);
+					box->closeBox();
+					controller->showToast(AiBridgeTr(
+						u"已保存 AI 回复风格"_q,
+						u"已儲存 AI 回覆風格"_q,
+						u"Saved AI reply persona"_q));
+				});
+				box->addButton(tr::lng_cancel(), [=] {
+					box->closeBox();
+				});
+			}));
+		},
+		.keywords = { u"ai"_q, u"persona"_q, u"style"_q, u"tone"_q, u"语气"_q, u"語氣"_q, u"人设"_q, u"人設"_q, u"风格"_q, u"風格"_q },
+	});
+
+	const auto listenersLabel = [] {
+		const auto total = AiBridge::ActiveWaitCount()
+			+ AiBridge::ActiveWatchCount();
+		return (total > 0)
+			? AiBridgeTr(
+				u"%1 个活跃"_q,
+				u"%1 個活躍"_q,
+				u"%1 active"_q).arg(total)
+			: AiBridgeTr(u"无"_q, u"無"_q, u"None"_q);
+	};
+	builder.addButton({
+		.id = u"advanced/ai_bridge_stop_listeners"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"停止全部 AI 等待与监控"_q,
+			u"停止全部 AI 等待與監控"_q,
+			u"Stop All AI Waits & Watches"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(rpl::empty)
+			| rpl::then(AiBridge::ListenerChanges())
+			| rpl::map(listenersLabel),
+		.onClick = [=] {
+			AiBridge::StopAllListeners();
+			controller->showToast(AiBridgeTr(
+				u"已停止全部等待与监控"_q,
+				u"已停止全部等待與監控"_q,
+				u"Stopped all active waits & watches"_q));
+		},
+		.keywords = { u"ai"_q, u"wait"_q, u"watch"_q, u"stop"_q, u"监控"_q, u"監控"_q, u"停止"_q },
+	});
+
+	builder.addButton({
+		.id = u"advanced/ai_bridge_copy_url"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"复制 MCP 地址"_q,
+			u"複製 MCP 網址"_q,
+			u"Copy MCP URL"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(rpl::empty)
+			| rpl::then(AiBridge::StatusChanges())
+			| rpl::map(urlLabel),
+		.onClick = [=] {
+			const auto url = AiBridge::IsRunning()
+				? AiBridge::ActiveMcpUrl()
+				: u"http://127.0.0.1:%1/mcp"_q.arg(AiBridge::ConfiguredPort());
+			QGuiApplication::clipboard()->setText(url);
+			controller->showToast(AiBridgeTr(
+				u"已复制：%1"_q,
+				u"已複製：%1"_q,
+				u"Copied: %1"_q).arg(url));
+		},
+		.keywords = { u"ai"_q, u"mcp"_q, u"url"_q, u"copy"_q, u"复制"_q, u"複製"_q },
+	});
+
+	builder.addButton({
+		.id = u"advanced/ai_bridge_copy_json"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"复制 MCP 配置 (HTTP JSON)"_q,
+			u"複製 MCP 設定 (HTTP JSON)"_q,
+			u"Copy MCP Config (HTTP JSON)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			const auto url = AiBridge::IsRunning()
+				? AiBridge::ActiveMcpUrl()
+				: u"http://127.0.0.1:%1/mcp"_q.arg(AiBridge::ConfiguredPort());
+			QGuiApplication::clipboard()->setText(
+				AiBridge::BuildMcpConfigJson(url));
+			controller->showToast(AiBridgeTr(
+				u"已复制 HTTP MCP 配置"_q,
+				u"已複製 HTTP MCP 設定"_q,
+				u"Copied HTTP MCP JSON config"_q));
+		},
+		.keywords = { u"ai"_q, u"mcp"_q, u"json"_q, u"config"_q, u"配置"_q, u"設定"_q },
+	});
+
+	builder.addButton({
+		.id = u"advanced/ai_bridge_copy_stdio"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"复制 MCP 配置 (Stdio JSON)"_q,
+			u"複製 MCP 設定 (Stdio JSON)"_q,
+			u"Copy MCP Config (Stdio JSON)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			QGuiApplication::clipboard()->setText(
+				AiBridge::BuildStdioConfigJson());
+			controller->showToast(AiBridgeTr(
+				u"已复制 Stdio MCP 配置"_q,
+				u"已複製 Stdio MCP 設定"_q,
+				u"Copied Stdio MCP JSON config"_q));
+		},
+		.keywords = { u"ai"_q, u"mcp"_q, u"stdio"_q },
+	});
+
+	const auto otpToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_protect_otp"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"对 AI 隐藏官方验证码 (777000)"_q,
+			u"對 AI 隱藏官方驗證碼 (777000)"_q,
+			u"Hide Telegram 777000 (OTP Codes)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::ProtectOtpPeer()),
+		.keywords = { u"ai"_q, u"otp"_q, u"777000"_q, u"privacy"_q, u"验证码"_q, u"驗證碼"_q },
+	});
+	if (otpToggle) {
+		otpToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::ProtectOtpPeer());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetProtectOtpPeer(value);
+		}, otpToggle->lifetime());
+	}
+
+	const auto sendSavedToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_send_saved"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"允许 AI 发送到收藏夹"_q,
+			u"允許 AI 發送到已儲存訊息"_q,
+			u"Allow AI Sending to Saved Messages"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::AllowSendSavedMessages()),
+		.keywords = { u"ai"_q, u"send"_q, u"saved"_q, u"收藏夹"_q, u"已儲存"_q },
+	});
+	if (sendSavedToggle) {
+		sendSavedToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::AllowSendSavedMessages());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetAllowSendSavedMessages(value);
+		}, sendSavedToggle->lifetime());
+	}
+
+	const auto sendAnyToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_send_any"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"允许 AI 发送到任意聊天"_q,
+			u"允許 AI 發送到任意聊天"_q,
+			u"Allow AI Sending to Any Chat"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::AllowSendAnyPeer()),
+		.keywords = { u"ai"_q, u"send"_q, u"发送"_q, u"發送"_q },
+	});
+	if (sendAnyToggle) {
+		sendAnyToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::AllowSendAnyPeer());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetAllowSendAnyPeer(value);
+		}, sendAnyToggle->lifetime());
+	}
+
+	const auto delDeletedToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_delete_deleted"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"允许 AI 删除已注销账号会话"_q,
+			u"允許 AI 刪除已註銷帳號會話"_q,
+			u"Allow AI Deleting Deleted Accounts"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::AllowDeleteDeletedAccounts()),
+		.keywords = { u"ai"_q, u"delete"_q, u"注销"_q, u"註銷"_q, u"删除"_q, u"刪除"_q },
+	});
+	if (delDeletedToggle) {
+		delDeletedToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::AllowDeleteDeletedAccounts());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetAllowDeleteDeletedAccounts(value);
+		}, delDeletedToggle->lifetime());
+	}
+
+	const auto delAnyToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_delete_any"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"允许 AI 删除任意会话"_q,
+			u"允許 AI 刪除任意會話"_q,
+			u"Allow AI Deleting Any Chat"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::AllowDeleteAnyChat()),
+		.keywords = { u"ai"_q, u"delete"_q, u"删除"_q, u"刪除"_q },
+	});
+	if (delAnyToggle) {
+		delAnyToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::AllowDeleteAnyChat());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetAllowDeleteAnyChat(value);
+		}, delAnyToggle->lifetime());
+	}
+
+	const auto showPeerListEditor = [=](
+			const QString &title,
+			const QString &hint,
+			const QString &current,
+			Fn<void(QString)> save) {
+		controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+			box->setTitle(rpl::single(title));
+			box->addRow(object_ptr<Ui::FlatLabel>(
+				box,
+				rpl::single(hint),
+				st::boxLabel));
+			const auto field = box->addRow(
+				object_ptr<Ui::InputField>(
+					box,
+					st::defaultInputField,
+					Ui::InputField::Mode::MultiLine,
+					rpl::single(u"@username, -1001234567890"_q),
+					current),
+				st::boxPadding);
+			box->setFocusCallback([=] {
+				field->setFocusFast();
+			});
+			box->addButton(tr::lng_settings_save(), [=] {
+				save(field->getLastText().trimmed());
+				box->closeBox();
+				controller->showToast(AiBridgeTr(
+					u"已保存"_q,
+					u"已儲存"_q,
+					u"Saved"_q));
+			});
+			box->addButton(tr::lng_cancel(), [=] {
+				box->closeBox();
+			});
+		}));
+	};
+
+	builder.addButton({
+		.id = u"advanced/ai_bridge_excluded_peers"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"编辑隐私排除列表（对 AI 隐藏）"_q,
+			u"編輯隱私排除清單（對 AI 隱藏）"_q,
+			u"Edit Privacy Excluded Chats"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			showPeerListEditor(
+				AiBridgeTr(
+					u"隐私排除列表"_q,
+					u"隱私排除清單"_q,
+					u"Privacy Excluded Chats"_q),
+				AiBridgeTr(
+					u"用逗号分隔 @用户名 或聊天 ID，列表中的会话不会对 AI 可见："_q,
+					u"用逗號分隔 @用戶名 或聊天 ID，清單中的會話不會對 AI 可見："_q,
+					u"Comma-separated @usernames or chat IDs hidden from AI:"_q),
+				AiBridge::ExcludedPeersRaw(),
+				[](QString v) { AiBridge::SetExcludedPeersRaw(v); });
+		},
+		.keywords = { u"ai"_q, u"exclude"_q, u"blacklist"_q, u"隐私"_q, u"隱私"_q, u"黑名单"_q, u"黑名單"_q },
+	});
+
+	builder.addButton({
+		.id = u"advanced/ai_bridge_send_whitelist"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"编辑发送白名单"_q,
+			u"編輯發送白名單"_q,
+			u"Edit Send Whitelist"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			showPeerListEditor(
+				AiBridgeTr(
+					u"AI 发送白名单"_q,
+					u"AI 發送白名單"_q,
+					u"AI Send Whitelist"_q),
+				AiBridgeTr(
+					u"用逗号分隔 @用户名 或聊天 ID，允许 AI 直接向这些会话发消息："_q,
+					u"用逗號分隔 @用戶名 或聊天 ID，允許 AI 直接向這些會話發訊息："_q,
+					u"Comma-separated @usernames or chat IDs allowed for AI sending:"_q),
+				AiBridge::SendWhitelistRaw(),
+				[](QString v) { AiBridge::SetSendWhitelistRaw(v); });
+		},
+		.keywords = { u"ai"_q, u"whitelist"_q, u"send"_q, u"白名单"_q, u"白名單"_q },
+	});
+
+	const auto mdToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_auto_markdown"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"粘贴 Markdown 时自动转换格式"_q,
+			u"貼上 Markdown 時自動轉換格式"_q,
+			u"Auto-Format Pasted Markdown"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::AutoMarkdownPasteEnabled()),
+		.keywords = { u"ai"_q, u"markdown"_q, u"paste"_q, u"粘贴"_q, u"貼上"_q },
+	});
+	if (mdToggle) {
+		mdToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::AutoMarkdownPasteEnabled());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetAutoMarkdownPasteEnabled(value);
+		}, mdToggle->lifetime());
+	}
+
+	builder.addSkip();
+}
+
 void BuildScreenReaderSection(SectionBuilder &builder) {
 	const auto detected = base::ScreenReaderState::Instance()->active();
 	const auto disabled = Ui::ScreenReaderModeDisabled();
@@ -1403,6 +1988,7 @@ const auto kMeta = BuildHelper({
 	BuildSystemIntegrationSection(builder);
 	BuildPerformanceSection(builder);
 	BuildSpellcheckerSection(builder);
+	BuildAiBridgeSection(builder);
 	BuildScreenReaderSection(builder);
 	if (autoUpdate) {
 		BuildUpdateSection(builder, false);

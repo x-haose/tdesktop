@@ -732,6 +732,27 @@ PRIVATE
     core/deep_links/deep_links_settings.cpp
     core/deep_links/deep_links_settings.h
     core/deep_links/deep_links_types.h
+    ai_bridge/ai_bridge_installer.cpp
+    ai_bridge/ai_bridge_installer.h
+    ai_bridge/ai_bridge_markdown.cpp
+    ai_bridge/ai_bridge_markdown.h
+    ai_bridge/ai_bridge_media.cpp
+    ai_bridge/ai_bridge_media.h
+    ai_bridge/ai_bridge_serializer.cpp
+    ai_bridge/ai_bridge_serializer.h
+    ai_bridge/ai_bridge_server.cpp
+    ai_bridge/ai_bridge_server.h
+    ai_bridge/ai_bridge_settings.cpp
+    ai_bridge/ai_bridge_settings.h
+    ai_bridge/ai_bridge_stdio.cpp
+    ai_bridge/ai_bridge_stdio.h
+    ai_bridge/ai_bridge_tools.cpp
+    ai_bridge/ai_bridge_tools.h
+    ai_bridge/ai_bridge_tools_common.h
+    ai_bridge/ai_bridge_tools_extra.cpp
+    ai_bridge/ai_bridge_tools_extra.h
+    ai_bridge/ai_bridge_waiter.cpp
+    ai_bridge/ai_bridge_waiter.h
     core/external_control.cpp
     core/external_control.h
     core/file_utilities.cpp
