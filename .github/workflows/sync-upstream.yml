@@ -1,0 +1,59 @@
+name: Sync Upstream tdesktop
+
+on:
+  schedule:
+    # Every Monday at 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Sync upstream/dev and open merge PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync dev branch from telegramdesktop/tdesktop
+        id: sync
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/telegramdesktop/tdesktop.git
+          git fetch upstream dev
+          git fetch origin dev custom
+
+          # Fast-forward fork's dev branch to upstream/dev
+          git checkout -B dev upstream/dev
+          git push origin dev
+
+          # Check if dev has commits not yet in custom
+          BEHIND="$(git rev-list --count origin/custom..upstream/dev)"
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "Upstream dev is $BEHIND commit(s) ahead of custom."
+
+      - name: Open or update upstream sync PR
+        if: steps.sync.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          EXISTING="$(gh pr list --base custom --head dev --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            echo "Upstream sync PR #$EXISTING is already open."
+            exit 0
+          fi
+          gh pr create \
+            --base custom \
+            --head dev \
+            --title "chore: sync upstream telegramdesktop/tdesktop updates" \
+            --body "Upstream \`telegramdesktop/tdesktop:dev\` has **${{ steps.sync.outputs.behind }}** new commit(s) ready to merge into \`custom\`."
