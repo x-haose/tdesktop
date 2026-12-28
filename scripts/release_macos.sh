@@ -144,13 +144,15 @@ if [[ "$NOTARIZED" != "true" ]]; then
 EOF
 fi
 
-echo "==> Publishing GitHub Release ${TAG}..."
-if gh release view "$TAG" >/dev/null 2>&1; then
-  gh release upload "$TAG" "$OUT_ZIP" "$OUT_SHA" --clobber
+GH_REPO="${GH_REPO:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#')}"
+echo "==> Publishing GitHub Release ${TAG} to ${GH_REPO}..."
+if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+  gh release upload "$TAG" "$OUT_ZIP" "$OUT_SHA" --repo "$GH_REPO" --clobber
 else
   gh release create "$TAG" "$OUT_ZIP" "$OUT_SHA" \
+    --repo "$GH_REPO" \
     --target custom \
     --title "Telegram Desktop AI Edition ${TAG}" \
     --notes-file "$NOTES"
 fi
-echo "==> Done: $(gh release view "$TAG" --json url --jq .url)"
+echo "==> Done: $(gh release view "$TAG" --repo "$GH_REPO" --json url --jq .url)"
