@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_item.h"
 
+#include "ai_bridge/ai_bridge_search_index.h"
 #include "api/api_premium.h"
 #include "api/api_sensitive_content.h"
 #include "api/api_text_entities.h"
@@ -1316,6 +1317,7 @@ bool HistoryItem::notificationReady() const {
 }
 
 void HistoryItem::finishEdition(int oldKeyboardTop) {
+	AiBridge::SearchIndex::IndexItem(this);
 	if (const auto group = _history->owner().groups().find(this)) {
 		for (const auto &item : group->items) {
 			_history->owner().requestItemViewRefresh(item);

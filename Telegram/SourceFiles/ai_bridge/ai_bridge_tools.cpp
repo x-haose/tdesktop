@@ -7,8 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ai_bridge/ai_bridge_tools.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "ai_bridge/ai_bridge_markdown.h"
 #include "ai_bridge/ai_bridge_media.h"
+#include "ai_bridge/ai_bridge_search_index.h"
 #include "ai_bridge/ai_bridge_serializer.h"
 #include "ai_bridge/ai_bridge_settings.h"
 #include "ai_bridge/ai_bridge_tools_common.h"
@@ -21,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
+#include "data/data_document.h"
 #include "data/data_drafts.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
@@ -280,9 +283,11 @@ History *ResolveHistory(
 	}
 
 	auto checkList = [&](not_null<Dialogs::MainList*> list) -> History* {
-		// Exact ID / username match first, then substring match.
+		// Exact ID / username match first, then substring / CJK / Pinyin match.
 		History *partial = nullptr;
 		const auto stripped = lower.startsWith('@') ? lower.mid(1) : lower;
+		const auto normQuery = Cjk::NormalizeText(str);
+		const auto queryWords = Cjk::PrepareQueryWords(str);
 		bool ok = false;
 		const auto numeric = str.toLongLong(&ok);
 		for (const auto &row : list->indexed()->all()) {
@@ -313,11 +318,25 @@ History *ResolveHistory(
 				&& peer->username().toLower() == stripped) {
 				return history;
 			}
-			if (peer->name().toLower() == lower) {
+			const auto normName = Cjk::NormalizeText(peer->name());
+			if (peer->name().toLower() == lower || (!normQuery.isEmpty() && normName == normQuery)) {
 				return history;
 			}
-			if (!partial && peer->name().toLower().contains(lower)) {
-				partial = history;
+			if (!partial) {
+				if (peer->name().toLower().contains(lower)
+					|| (!normQuery.isEmpty() && normName.contains(normQuery))) {
+					partial = history;
+				} else if (!queryWords.isEmpty()) {
+					const auto &nameWords = peer->nameWords();
+					const auto allMatch = ranges::all_of(queryWords, [&](const QString &w) {
+						return ranges::any_of(nameWords, [&](const QString &nw) {
+							return nw.startsWith(w);
+						});
+					});
+					if (allMatch) {
+						partial = history;
+					}
+				}
 			}
 		}
 		return partial;
@@ -595,7 +614,23 @@ void HandleListChats(const QJsonObject &args, Fn<void(ToolResult)> done) {
 				if (!query.isEmpty()) {
 					const auto title = peer->name().toLower();
 					const auto uname = peer->username().toLower();
-					if (!title.contains(query) && !uname.contains(query)) {
+					const auto normQuery = Cjk::NormalizeText(query);
+					const auto normTitle = Cjk::NormalizeText(peer->name());
+					auto matched = title.contains(query)
+						|| uname.contains(query)
+						|| (!normQuery.isEmpty() && normTitle.contains(normQuery));
+					if (!matched) {
+						const auto qWords = Cjk::PrepareQueryWords(query);
+						if (!qWords.isEmpty()) {
+							const auto &nWords = peer->nameWords();
+							matched = ranges::all_of(qWords, [&](const QString &w) {
+								return ranges::any_of(nWords, [&](const QString &nw) {
+									return nw.startsWith(w);
+								});
+							});
+						}
+					}
+					if (!matched) {
 						continue;
 					}
 				}
@@ -1243,6 +1278,251 @@ void HandleGetUnreadSummary(const QJsonObject &args, Fn<void(ToolResult)> done) 
 	}
 }
 
+ToolResult FormatHybridSearchResult(
+		const QString &title,
+		const std::vector<not_null<HistoryItem*>> &serverItems,
+		const std::vector<SearchIndex::SearchHit> &localHits,
+		const QString &format,
+		bool saveToFile,
+		int limit) {
+	struct UnifiedHit {
+		uint64_t peerId = 0;
+		int64_t msgId = 0;
+		int32_t date = 0;
+		QString peerName;
+		QString senderName;
+		QString mediaType;
+		QString fileName;
+		QString text;
+		QString source;
+	};
+	auto merged = std::vector<UnifiedHit>();
+	auto seen = base::flat_set<std::pair<uint64_t, int64_t>>();
+
+	for (const auto &item : serverItems) {
+		const auto key = std::pair<uint64_t, int64_t>{
+			item->history()->peer->id.value,
+			item->id.bare,
+		};
+		if (!seen.emplace(key).second) {
+			continue;
+		}
+		auto fileName = QString();
+		auto mediaType = QString();
+		if (const auto media = item->media()) {
+			if (const auto doc = media->document()) {
+				fileName = doc->filename();
+				mediaType = doc->isVideoFile() ? u"video"_q : u"document"_q;
+			} else if (media->photo()) {
+				mediaType = u"photo"_q;
+			}
+		}
+		merged.push_back(UnifiedHit{
+			.peerId = item->history()->peer->id.value,
+			.msgId = item->id.bare,
+			.date = item->date(),
+			.peerName = item->history()->peer->name(),
+			.senderName = item->from() ? item->from()->name() : QString(),
+			.mediaType = std::move(mediaType),
+			.fileName = std::move(fileName),
+			.text = item->originalText().text,
+			.source = u"server"_q,
+		});
+	}
+	for (const auto &hit : localHits) {
+		const auto key = std::pair<uint64_t, int64_t>{ hit.peerId, hit.msgId };
+		if (!seen.emplace(key).second) {
+			continue;
+		}
+		merged.push_back(UnifiedHit{
+			.peerId = hit.peerId,
+			.msgId = hit.msgId,
+			.date = hit.date,
+			.peerName = hit.peerName,
+			.senderName = hit.senderName,
+			.mediaType = hit.mediaType,
+			.fileName = hit.fileName,
+			.text = hit.text,
+			.source = u"local_fts5"_q,
+		});
+	}
+
+	std::sort(
+		merged.begin(),
+		merged.end(),
+		[](const UnifiedHit &a, const UnifiedHit &b) {
+			if (a.date != b.date) {
+				return a.date < b.date;
+			}
+			return a.msgId < b.msgId;
+		});
+	if (int(merged.size()) > limit) {
+		merged.erase(merged.begin(), merged.end() - limit);
+	}
+
+	if (format == u"json"_q) {
+		auto arr = QJsonArray();
+		for (const auto &h : merged) {
+			auto obj = QJsonObject();
+			obj.insert(u"peer_id"_q, qint64(h.peerId));
+			obj.insert(u"chat_name"_q, h.peerName);
+			obj.insert(u"msg_id"_q, qint64(h.msgId));
+			obj.insert(u"date"_q, int(h.date));
+			obj.insert(
+				u"time"_q,
+				QDateTime::fromSecsSinceEpoch(h.date).toString(Qt::ISODate));
+			obj.insert(u"sender"_q, h.senderName);
+			if (!h.mediaType.isEmpty()) {
+				obj.insert(u"media_type"_q, h.mediaType);
+			}
+			if (!h.fileName.isEmpty()) {
+				obj.insert(u"file_name"_q, h.fileName);
+			}
+			obj.insert(u"text"_q, h.text);
+			obj.insert(u"source"_q, h.source);
+			arr.append(obj);
+		}
+		return OkJson(QJsonObject{
+			{ u"title"_q, title },
+			{ u"count"_q, int(merged.size()) },
+			{ u"local_hits"_q, int(localHits.size()) },
+			{ u"server_hits"_q, int(serverItems.size()) },
+			{ u"messages"_q, arr },
+		});
+	}
+
+	auto md = QString();
+	md += u"# %1 (%2 results: %3 local FTS5, %4 server)\n\n"_q
+		.arg(title)
+		.arg(merged.size())
+		.arg(localHits.size())
+		.arg(serverItems.size());
+	for (const auto &h : merged) {
+		const auto ts = QDateTime::fromSecsSinceEpoch(h.date)
+			.toString(u"yyyy-MM-dd HH:mm"_q);
+		md += u"- **[#%1 | %2]** (%3) **%4** [%5]: "_q
+			.arg(h.msgId)
+			.arg(ts, h.peerName, h.senderName.isEmpty() ? h.peerName : h.senderName, h.source);
+		if (!h.fileName.isEmpty()) {
+			md += u"[%1: %2] "_q.arg(
+				h.mediaType.isEmpty() ? u"file"_q : h.mediaType,
+				h.fileName);
+		}
+		auto snippet = h.text;
+		snippet.replace(QChar('\n'), u" "_q);
+		if (snippet.size() > 300) {
+			snippet = snippet.left(300) + u"..."_q;
+		}
+		md += snippet + u"\n"_q;
+	}
+	if (saveToFile) {
+		const auto dir = QDir::tempPath() + u"/tdesktop_ai_exports"_q;
+		QDir().mkpath(dir);
+		const auto path = dir + u"/search_%1.md"_q.arg(
+			QDateTime::currentMSecsSinceEpoch());
+		auto f = QFile(path);
+		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			f.write(md.toUtf8());
+			f.close();
+			return OkJson(QJsonObject{
+				{ u"saved_path"_q, path },
+				{ u"count"_q, int(merged.size()) },
+			});
+		}
+	}
+	return OkText(md);
+}
+
+void HandleSearchIndexStatus(const QJsonObject &args, Fn<void(ToolResult)> done) {
+	const auto accounts = ResolveAccounts(args.value(u"account"_q));
+	if (accounts.empty()) {
+		done(Err(u"account not found"_q));
+		return;
+	}
+	auto arr = QJsonArray();
+	for (const auto &acc : accounts) {
+		const auto uid = acc.session->userId().bare;
+		const auto st = SearchIndex::Stats(uid);
+		arr.append(QJsonObject{
+			{ u"account_index"_q, acc.index },
+			{ u"account_name"_q, acc.session->user()->name() },
+			{ u"user_id"_q, qint64(uid) },
+			{ u"enabled"_q, LocalSearchIndexEnabled() },
+			{ u"message_count"_q, qint64(st.messageCount) },
+			{ u"chat_count"_q, qint64(st.chatCount) },
+			{ u"db_size_bytes"_q, qint64(st.dbSizeBytes) },
+			{ u"db_size_mb"_q, QString::number(double(st.dbSizeBytes) / (1024.0 * 1024.0), 'f', 2) },
+			{ u"sync_running"_q, st.syncRunning },
+			{ u"sync_chats_done"_q, st.syncChatsDone },
+			{ u"sync_chats_total"_q, st.syncChatsTotal },
+			{ u"sync_messages_added"_q, qint64(st.syncMessagesAdded) },
+			{ u"sync_status"_q, st.syncStatusText },
+		});
+	}
+	done(OkJson(QJsonObject{
+		{ u"enabled"_q, LocalSearchIndexEnabled() },
+		{ u"accounts"_q, arr },
+	}));
+}
+
+void HandleSyncSearchIndex(const QJsonObject &args, Fn<void(ToolResult)> done) {
+	const auto accounts = ResolveAccounts(args.value(u"account"_q));
+	if (accounts.empty()) {
+		done(Err(u"account not found"_q));
+		return;
+	}
+	const auto session = accounts.front().session;
+	const auto uid = session->userId().bare;
+	const auto action = args.value(u"action"_q).toString(u"start"_q).toLower();
+	if (action == u"stop"_q) {
+		SearchIndex::StopHistorySync(uid);
+		done(OkJson(QJsonObject{
+			{ u"ok"_q, true },
+			{ u"action"_q, u"stopped"_q },
+		}));
+		return;
+	}
+	if (action == u"clear"_q) {
+		SearchIndex::ClearAccount(uid, [done = std::move(done)]() mutable {
+			done(OkJson(QJsonObject{
+				{ u"ok"_q, true },
+				{ u"action"_q, u"cleared"_q },
+			}));
+		});
+		return;
+	}
+	if (!LocalSearchIndexEnabled()) {
+		done(Err(u"local search index is disabled in settings"_q));
+		return;
+	}
+	PeerData *singlePeer = nullptr;
+	if (args.contains(u"chat"_q) && !args.value(u"chat"_q).isNull()) {
+		const auto h = ResolveHistory(session, args.value(u"chat"_q));
+		if (!h) {
+			done(Err(u"chat not found"_q));
+			return;
+		}
+		if (IsPeerExcluded(h->peer)) {
+			done(Err(u"chat is excluded by privacy settings"_q));
+			return;
+		}
+		singlePeer = h->peer;
+	}
+	const auto maxChats = std::clamp(args.value(u"max_chats"_q).toInt(50), 1, 500);
+	const auto maxPerChat = std::clamp(
+		args.value(u"max_messages_per_chat"_q).toInt(1000),
+		50,
+		20000);
+	SearchIndex::StartHistorySync(session, singlePeer, maxChats, maxPerChat);
+	done(OkJson(QJsonObject{
+		{ u"ok"_q, true },
+		{ u"action"_q, u"started"_q },
+		{ u"chat"_q, singlePeer ? singlePeer->name() : u"recent_chats"_q },
+		{ u"max_chats"_q, singlePeer ? 1 : maxChats },
+		{ u"max_messages_per_chat"_q, maxPerChat },
+	}));
+}
+
 void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 	const auto query = args.value(u"query"_q).toString().trimmed();
 	const auto mediaFilterStr = args.value(u"media_filter"_q).toString();
@@ -1265,6 +1545,12 @@ void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 	const auto topicId = MsgId(args.value(u"topic_id"_q).toInteger(0));
 	const auto format = args.value(u"format"_q).toString(u"markdown"_q).toLower();
 	const auto saveToFile = args.value(u"save_to_file"_q).toBool(false);
+	const auto source = args.value(u"source"_q).toString(u"hybrid"_q).toLower();
+	const auto useLocal = LocalSearchIndexEnabled()
+		&& !query.isEmpty()
+		&& (filter.type() == mtpc_inputMessagesFilterEmpty)
+		&& (source != u"server"_q);
+	const auto localOnly = (source == u"local"_q);
 
 	// Single-chat search when `chat` is specified.
 	if (args.contains(u"chat"_q) && !args.value(u"chat"_q).isNull()) {
@@ -1278,10 +1564,6 @@ void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 			done(Err(u"chat is excluded by privacy settings"_q));
 			return;
 		}
-		if (const auto rateErr = CheckRateLimit(session); !rateErr.isEmpty()) {
-			done(Err(rateErr));
-			return;
-		}
 		PeerData *fromPeer = nullptr;
 		if (args.contains(u"from_user"_q)) {
 			if (const auto fh = ResolveHistory(
@@ -1289,6 +1571,46 @@ void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 					args.value(u"from_user"_q))) {
 				fromPeer = fh->peer;
 			}
+		}
+
+		auto localHits = std::vector<SearchIndex::SearchHit>();
+		if (useLocal) {
+			const auto batch = SearchIndex::SearchSync(
+				session->userId().bare,
+				SearchIndex::SearchQueryOptions{
+					.query = query,
+					.peerId = history->peer->id.value,
+					.fromId = fromPeer ? fromPeer->id.value : 0,
+					.topicId = topicId.bare,
+					.sinceTime = sinceTime,
+					.untilTime = untilTime,
+					.limit = limit,
+				});
+			localHits = std::move(batch.hits);
+		}
+		if (localOnly) {
+			done(FormatHybridSearchResult(
+				u"Local FTS5 search '%1' in %2"_q.arg(query, history->peer->name()),
+				{},
+				localHits,
+				format,
+				saveToFile,
+				limit));
+			return;
+		}
+		if (const auto rateErr = CheckRateLimit(session); !rateErr.isEmpty()) {
+			if (!localHits.empty()) {
+				done(FormatHybridSearchResult(
+					u"Search '%1' in %2 (local fallback)"_q.arg(query, history->peer->name()),
+					{},
+					localHits,
+					format,
+					saveToFile,
+					limit));
+			} else {
+				done(Err(rateErr));
+			}
+			return;
 		}
 		using Flag = MTPmessages_Search::Flag;
 		const auto weakSession = base::make_weak(session.get());
@@ -1316,6 +1638,16 @@ void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 				return;
 			}
 			auto items = ParseMtpMessages(session, result);
+			if (!localHits.empty()) {
+				done(FormatHybridSearchResult(
+					u"Search '%1' in %2"_q.arg(query, history->peer->name()),
+					items,
+					localHits,
+					format,
+					saveToFile,
+					limit));
+				return;
+			}
 			ranges::sort(
 				items,
 				[](not_null<HistoryItem*> a, not_null<HistoryItem*> b) {
@@ -1330,25 +1662,75 @@ void HandleSearchMessages(const QJsonObject &args, Fn<void(ToolResult)> done) {
 			if (weakSession) {
 				RecordFloodError(session, error);
 			}
+			if (!localHits.empty()) {
+				done(FormatHybridSearchResult(
+					u"Search '%1' in %2 (local fallback)"_q.arg(query, history->peer->name()),
+					{},
+					localHits,
+					format,
+					saveToFile,
+					limit));
+				return;
+			}
 			done(Err(u"Search failed: %1"_q.arg(error.type())));
 		}).send();
 		return;
 	}
 
 	// Global search across 1 or all resolved accounts.
+	auto allLocalHits = std::vector<SearchIndex::SearchHit>();
+	if (useLocal) {
+		for (const auto &acc : accounts) {
+			const auto batch = SearchIndex::SearchSync(
+				acc.session->userId().bare,
+				SearchIndex::SearchQueryOptions{
+					.query = query,
+					.sinceTime = sinceTime,
+					.untilTime = untilTime,
+					.limit = limit,
+				});
+			allLocalHits.insert(
+				allLocalHits.end(),
+				batch.hits.begin(),
+				batch.hits.end());
+		}
+	}
+	if (localOnly) {
+		done(FormatHybridSearchResult(
+			u"Global local FTS5 search '%1'"_q.arg(query),
+			{},
+			allLocalHits,
+			format,
+			saveToFile,
+			limit));
+		return;
+	}
+
 	struct GlobalAgg {
 		std::vector<not_null<HistoryItem*>> items;
+		std::vector<SearchIndex::SearchHit> localHits;
 		int remaining = 0;
 		bool finished = false;
 	};
 	const auto agg = std::make_shared<GlobalAgg>();
 	agg->remaining = int(accounts.size());
+	agg->localHits = std::move(allLocalHits);
 
 	const auto maybeFinish = [=] {
 		if (agg->finished || agg->remaining > 0) {
 			return;
 		}
 		agg->finished = true;
+		if (!agg->localHits.empty()) {
+			done(FormatHybridSearchResult(
+				u"Global search '%1'"_q.arg(query),
+				agg->items,
+				agg->localHits,
+				format,
+				saveToFile,
+				limit));
+			return;
+		}
 		ranges::sort(
 			agg->items,
 			[](not_null<HistoryItem*> a, not_null<HistoryItem*> b) {
@@ -2132,12 +2514,13 @@ QJsonArray ToolsListJson() {
 
 	tools.append(MakeToolDef(
 		u"search_messages"_q,
-		u"Server-side search for messages in a specific chat or globally across one or all accounts."_q,
+		u"Search messages in a specific chat or globally across one or all accounts. Uses hybrid Local SQLite FTS5 (full Chinese substring, Trad/Simp, -exclude) + Telegram server search by default."_q,
 		{
-			{ u"query"_q, Prop(u"string"_q, u"Search text query."_q) },
+			{ u"query"_q, Prop(u"string"_q, u"Search text query (supports Chinese substrings, Trad/Simp, space-separated AND, and -exclude terms)."_q) },
 			{ u"chat"_q, Prop(u"string"_q, u"Optional chat to restrict search to (omit for global search)."_q) },
 			{ u"topic_id"_q, Prop(u"integer"_q, u"Optional forum topic ID."_q) },
 			{ u"from_user"_q, Prop(u"string"_q, u"Optional sender filter (in-chat search only)."_q) },
+			{ u"source"_q, Prop(u"string"_q, u"Search backend: 'hybrid' (default, local FTS5 + server), 'local' (instant SQLite FTS5 only), or 'server' (Telegram server only)."_q, { u"hybrid"_q, u"local"_q, u"server"_q }) },
 			{ u"media_filter"_q, Prop(u"string"_q, u"Optional media type filter."_q, { u"photo"_q, u"video"_q, u"photo_video"_q, u"document"_q, u"url"_q, u"voice"_q, u"audio"_q, u"gif"_q, u"round_video"_q }) },
 			{ u"since_time"_q, Prop(u"integer"_q, u"Unix timestamp lower bound."_q) },
 			{ u"until_time"_q, Prop(u"integer"_q, u"Unix timestamp upper bound."_q) },
@@ -2145,6 +2528,24 @@ QJsonArray ToolsListJson() {
 			{ u"limit"_q, Prop(u"integer"_q, u"Max results (default 30, max 100)."_q) },
 			{ u"format"_q, Prop(u"string"_q, u"Output format (default 'markdown')."_q, { u"markdown"_q, u"json"_q }) },
 			{ u"save_to_file"_q, Prop(u"boolean"_q, u"Save results to a Markdown file."_q) },
+		}));
+
+	tools.append(MakeToolDef(
+		u"search_index_status"_q,
+		u"Inspect local SQLite FTS5 Chinese search index stats (indexed message count, chat count, DB size, and background sync progress)."_q,
+		{
+			{ u"account"_q, Prop(u"string"_q, u"Account selector: 'active', 'all', index, user_id, or @username."_q) },
+		}));
+
+	tools.append(MakeToolDef(
+		u"sync_search_index"_q,
+		u"Start, stop, or clear polite background history indexing into the local SQLite FTS5 Chinese search database."_q,
+		{
+			{ u"action"_q, Prop(u"string"_q, u"Action to perform (default 'start')."_q, { u"start"_q, u"stop"_q, u"clear"_q }) },
+			{ u"chat"_q, Prop(u"string"_q, u"Optional single chat to sync (omit to sync recent chats)."_q) },
+			{ u"max_chats"_q, Prop(u"integer"_q, u"Max recent chats to sync when 'chat' is omitted (default 50)."_q) },
+			{ u"max_messages_per_chat"_q, Prop(u"integer"_q, u"Max messages per chat to index (default 1000)."_q) },
+			{ u"account"_q, Prop(u"string"_q, u"Optional account selector."_q) },
 		}));
 
 	tools.append(MakeToolDef(
@@ -2289,6 +2690,10 @@ void ExecuteToolAsync(
 		HandleGetUnreadSummary(arguments, std::move(done));
 	} else if (name == u"search_messages"_q) {
 		HandleSearchMessages(arguments, std::move(done));
+	} else if (name == u"search_index_status"_q) {
+		HandleSearchIndexStatus(arguments, std::move(done));
+	} else if (name == u"sync_search_index"_q) {
+		HandleSyncSearchIndex(arguments, std::move(done));
 	} else if (name == u"get_media"_q) {
 		HandleGetMedia(arguments, std::move(done));
 	} else if (name == u"ocr_media"_q) {

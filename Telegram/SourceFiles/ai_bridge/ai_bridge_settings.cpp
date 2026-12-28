@@ -41,6 +41,8 @@ constexpr auto kPrefExcludedPeers = std::string_view(
 	"ai_bridge.excluded_peers");
 constexpr auto kPrefAutoMarkdownPaste = std::string_view(
 	"ai_bridge.auto_markdown_paste");
+constexpr auto kPrefLocalSearchIndex = std::string_view(
+	"ai_bridge.local_search_index");
 
 constexpr auto kMaxAuditLogBytes = qint64(5 * 1024 * 1024);
 
@@ -211,6 +213,17 @@ bool AutoMarkdownPasteEnabled() {
 
 void SetAutoMarkdownPasteEnabled(bool enabled) {
 	Core::App().settings().writePref<bool>(kPrefAutoMarkdownPaste, enabled);
+	Core::App().saveSettingsDelayed();
+}
+
+bool LocalSearchIndexEnabled() {
+	return Core::App().settings().readPref<bool>(
+		kPrefLocalSearchIndex,
+		true);
+}
+
+void SetLocalSearchIndexEnabled(bool enabled) {
+	Core::App().settings().writePref<bool>(kPrefLocalSearchIndex, enabled);
 	Core::App().saveSettingsDelayed();
 }
 

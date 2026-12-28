@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_main_menu.h"
 
+#include "ai_bridge/ai_bridge_updater.h"
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
 #include "base/event_filter.h"
@@ -384,31 +385,38 @@ MainMenu::MainMenu(
 	parentResized();
 
 	_telegram->setMarkedText(tr::link(
-		u"Telegram Desktop"_q,
-		u"https://desktop.telegram.org"_q));
+		u"Telegram Desktop AI"_q,
+		u"https://github.com/x-haose/tdesktop"_q));
 	_telegram->setLinksTrusted();
-	// The canary version is too long for the "Version {version}" form.
-	_version->setMarkedText(
-		tr::link(
-			Core::BuildIsCanary
-				? currentVersionShortText()
-				: tr::lng_settings_current_version(
-					tr::now,
-					lt_version,
-					currentVersionShortText()),
-			1) // Link 1.
-		.append(QChar(' '))
-		.append(QChar(8211))
-		.append(QChar(' '))
-		.append(tr::link(tr::lng_menu_about(tr::now), 2))); // Link 2.
-	_version->setLink(
-		1,
-		std::make_shared<UrlClickHandler>(Core::App().changelogLink()));
-	_version->setLink(
-		2,
-		std::make_shared<LambdaClickHandler>([=] {
-			controller->show(Box(AboutBox));
-		}));
+	const auto updateVersionFooter = [=] {
+		const auto info = AiBridge::LatestUpdateInfo();
+		const auto tag = info.currentTag.isEmpty()
+			? AiBridge::CurrentReleaseTag()
+			: info.currentTag;
+		auto label = tag;
+		if (info.updateAvailable && !info.latestTag.isEmpty()) {
+			label += u" (↑)"_q;
+		}
+		_version->setMarkedText(
+			tr::link(label, 1) // Link 1.
+			.append(QChar(' '))
+			.append(QChar(8211))
+			.append(QChar(' '))
+			.append(tr::link(tr::lng_menu_about(tr::now), 2))); // Link 2.
+		_version->setLink(
+			1,
+			std::make_shared<UrlClickHandler>(AiBridge::ReleasesPageUrl()));
+		_version->setLink(
+			2,
+			std::make_shared<LambdaClickHandler>([=] {
+				controller->show(Box(AboutBox));
+			}));
+	};
+	updateVersionFooter();
+	AiBridge::UpdateInfoChanges(
+	) | rpl::on_next([=] {
+		updateVersionFooter();
+	}, _version->lifetime());
 
 	rpl::combine(
 		_toggleAccounts->rightSkipValue(),

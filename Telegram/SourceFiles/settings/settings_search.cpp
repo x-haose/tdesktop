@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/settings_search.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "base/event_filter.h"
 #include "core/deep_links/deep_links_settings.h"
 #include "core/application.h"
@@ -47,7 +48,9 @@ struct SearchResultItem {
 	for (const auto &keyword : entry.keywords) {
 		combined += ' ' + keyword;
 	}
-	return TextUtilities::PrepareSearchWords(combined);
+	auto result = TextUtilities::PrepareSearchWords(combined);
+	AiBridge::Cjk::AppendIndexWords(combined, result);
+	return result;
 }
 
 [[nodiscard]] int CalculateDepth(
@@ -276,9 +279,11 @@ void Search::buildIndex() {
 		auto entry = Builder::SearchEntry{
 			.title = faqEntry.title,
 		};
+		auto faqTerms = TextUtilities::PrepareSearchWords(faqEntry.title);
+		AiBridge::Cjk::AppendIndexWords(faqEntry.title, faqTerms);
 		auto indexed = IndexedEntry{
 			.entry = std::move(entry),
-			.terms = TextUtilities::PrepareSearchWords(faqEntry.title),
+			.terms = std::move(faqTerms),
 			.depth = 1000,
 			.faqUrl = faqEntry.url,
 			.faqSection = faqEntry.section,
@@ -488,7 +493,7 @@ void Search::rebuildResults(const QString &query) {
 	clearSelection();
 	_visibleButtons.clear();
 
-	const auto queryWords = TextUtilities::PrepareSearchWords(query);
+	const auto queryWords = AiBridge::Cjk::PrepareQueryWords(query);
 
 	if (queryWords.isEmpty()) {
 		rebuildRecentResults();

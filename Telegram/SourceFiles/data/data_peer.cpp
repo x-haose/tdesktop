@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_peer.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "api/api_chat_participants.h"
 #include "api/api_sensitive_content.h"
 #include "apiwrap.h"
@@ -1224,6 +1225,12 @@ void PeerData::fillNames() {
 	for (const auto &name : namesList) {
 		_nameWords.insert(name);
 		_nameFirstLetters.insert(name[0]);
+	}
+	for (const auto &entry : toIndexList) {
+		AiBridge::Cjk::AppendIndexWords(
+			entry,
+			_nameWords,
+			_nameFirstLetters);
 	}
 }
 

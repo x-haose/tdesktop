@@ -7,7 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/about_box.h"
 
+#include "ai_bridge/ai_bridge_updater.h"
 #include "base/platform/base_platform_info.h"
+#include "lang/lang_instance.h"
+#include <QtGui/QDesktopServices>
 #include "core/application.h"
 #include "core/file_utilities.h"
 #include "core/update_channel.h"
@@ -48,11 +51,11 @@ rpl::producer<TextWithEntities> Text2() {
 		lt_gpl_link,
 		rpl::single(tr::link(
 			"GNU GPL",
-			"https://github.com/telegramdesktop/tdesktop/blob/master/LICENSE")),
+			"https://github.com/x-haose/tdesktop/blob/custom/LICENSE")),
 		lt_github_link,
 		rpl::single(tr::link(
-			"GitHub",
-			"https://github.com/telegramdesktop/tdesktop")),
+			"GitHub (x-haose/tdesktop)",
+			"https://github.com/x-haose/tdesktop")),
 		tr::marked);
 }
 
@@ -66,17 +69,17 @@ rpl::producer<TextWithEntities> Text3() {
 } // namespace
 
 void AboutBox(not_null<Ui::GenericBox*> box) {
-	box->setTitle(u"Telegram Desktop"_q);
+	box->setTitle(u"Telegram Desktop AI"_q);
 
 	auto layout = box->verticalLayout();
 
+	const auto aiVerText = u"%1 (%2)"_q.arg(
+		AiBridge::CurrentReleaseTag(),
+		currentVersionText());
 	const auto version = layout->add(
 		object_ptr<Ui::LinkButton>(
 			box,
-			tr::lng_about_version(
-				tr::now,
-				lt_version,
-				currentVersionText()),
+			aiVerText,
 			st::aboutVersionLink),
 		QMargins(
 			st::boxRowPadding.left(),
@@ -84,35 +87,7 @@ void AboutBox(not_null<Ui::GenericBox*> box) {
 			st::boxRowPadding.right(),
 			st::boxRowPadding.bottom()));
 	version->setClickedCallback([=] {
-		if (cRealAlphaVersion()) {
-			auto url = u"https://tdesktop.com/"_q;
-			if (Platform::IsWindows32Bit()) {
-				url += u"win/%1.zip"_q;
-			} else if (Platform::IsWindows64Bit()) {
-				url += u"win64/%1.zip"_q;
-			} else if (Platform::IsWindowsARM64()) {
-				url += u"winarm/%1.zip"_q;
-			} else if (Platform::IsMac()) {
-				url += u"mac/%1.zip"_q;
-			} else if (Platform::IsLinux()) {
-				url += u"linux/%1.tar.xz"_q;
-			} else {
-				Unexpected("Platform value.");
-			}
-			url = url.arg(u"talpha%1_%2"_q
-				.arg(cRealAlphaVersion())
-				.arg(Core::countAlphaVersionSignature(cRealAlphaVersion())));
-
-			QGuiApplication::clipboard()->setText(url);
-
-			box->getDelegate()->show(
-				Ui::MakeInformBox(
-					"The link to the current private alpha "
-					"version of Telegram Desktop was copied "
-					"to the clipboard."));
-		} else {
-			File::OpenUrl(Core::App().changelogLink());
-		}
+		File::OpenUrl(AiBridge::ReleasesPageUrl());
 	});
 
 	Ui::AddSkip(layout, st::aboutTopSkip);
@@ -125,10 +100,89 @@ void AboutBox(not_null<Ui::GenericBox*> box) {
 		Ui::AddSkip(layout, st::aboutSkip);
 	};
 
-	addText(Text1());
+	const auto langTr = [](
+			const QString &zhHans,
+			const QString &zhHant,
+			const QString &en) {
+		const auto id = Lang::Id().toLower();
+		const auto base = Lang::GetInstance().baseId().toLower();
+		if (id.contains(u"hant"_q) || id.contains(u"tw"_q) || id.contains(u"hk"_q)
+			|| base.contains(u"hant"_q) || base.contains(u"tw"_q) || base.contains(u"hk"_q)) {
+			return zhHant;
+		}
+		if (id.startsWith(u"zh"_q) || base.startsWith(u"zh"_q)) {
+			return zhHans;
+		}
+		return en;
+	};
+
+	addText(rpl::single(TextWithEntities{
+		langTr(
+			u"AI 增强自定义版：内嵌单二进制 AI Bridge MCP 服务（41 工具）、全方位中文搜索（拼音/简繁/本地 SQLite FTS5）、无限多账号、智能剪贴板/Markdown 与 GitHub Releases 自动更新。"_q,
+			u"AI 增強自訂版：內嵌單檔 AI Bridge MCP 服務（41 工具）、全方位中文搜尋（拼音/簡繁/本機 SQLite FTS5）、無限多帳號、智慧剪貼板/Markdown 與 GitHub Releases 自動更新。"_q,
+			u"AI-enhanced custom edition featuring an embedded single-binary AI Bridge MCP Server (41 tools), full Chinese CJK/Pinyin/SQLite FTS5 search, unlimited accounts, smart clipboard/Markdown, and GitHub Releases auto-updater."_q)
+	}));
 	addText(Text2());
 	addText(Text3());
 
+	box->addLeftButton(tr::lng_settings_check_now(), [=] {
+		AiBridge::CheckForUpdates(crl::guard(box, [=](AiBridge::UpdateInfo info) {
+			box->getDelegate()->show(Box([=](not_null<Ui::GenericBox*> upd) {
+				upd->setTitle(tr::lng_settings_version_info());
+				const auto statusText = !info.error.isEmpty()
+					? langTr(
+						u"当前版本：%1\n检查失败：%2"_q,
+						u"目前版本：%1\n檢查失敗：%2"_q,
+						u"Current: %1\nCheck failed: %2"_q).arg(info.currentTag, info.error)
+					: info.updateAvailable
+					? langTr(
+						u"当前版本：%1\n最新版本：%2\n\n%3"_q,
+						u"目前版本：%1\n最新版本：%2\n\n%3"_q,
+						u"Current: %1\nLatest: %2\n\n%3"_q).arg(
+							info.currentTag,
+							info.latestTag,
+							info.releaseNotes.left(600))
+					: langTr(
+						u"当前已是最新版本：%1"_q,
+						u"目前已是最新版本：%1"_q,
+						u"You are up to date: %1"_q).arg(info.currentTag);
+				const auto label = upd->addRow(object_ptr<Ui::FlatLabel>(
+					upd,
+					rpl::single(statusText),
+					st::boxLabel));
+				if (info.updateAvailable && !info.assetUrl.isEmpty()) {
+					upd->addButton(rpl::single(langTr(
+						u"一键下载并安装"_q,
+						u"一鍵下載並安裝"_q,
+						u"Download & Install"_q)), [=] {
+						AiBridge::DownloadAndInstallUpdate(
+							info,
+							crl::guard(label, [=](int, QString msg) {
+								label->setText(msg);
+							}),
+							crl::guard(upd, [=](bool ok, QString msg) {
+								label->setText(msg);
+								if (ok) {
+									upd->closeBox();
+								}
+							}));
+					});
+				}
+				upd->addLeftButton(rpl::single(langTr(
+					u"打开发布页"_q,
+					u"開啟發佈頁"_q,
+					u"Open Releases"_q)), [=] {
+					QDesktopServices::openUrl(QUrl(
+						info.htmlUrl.isEmpty()
+							? AiBridge::ReleasesPageUrl()
+							: info.htmlUrl));
+				});
+				upd->addButton(tr::lng_close(), [=] {
+					upd->closeBox();
+				});
+			}));
+		}));
+	});
 	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 
 	box->setWidth(st::aboutWidth);

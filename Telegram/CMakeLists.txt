@@ -88,8 +88,32 @@ include(cmake/test_wallet_phrase_shares.cmake)
 
 set_target_properties(Telegram PROPERTIES AUTOMOC ON)
 
+add_library(ai_bridge_sqlite STATIC
+    ${src_loc}/ai_bridge/sqlite3/sqlite3.c
+    ${src_loc}/ai_bridge/sqlite3/sqlite3.h
+)
+target_include_directories(ai_bridge_sqlite PUBLIC ${src_loc}/ai_bridge/sqlite3)
+target_compile_definitions(ai_bridge_sqlite PRIVATE
+    SQLITE_ENABLE_FTS5=1
+    SQLITE_THREADSAFE=1
+    SQLITE_DEFAULT_MEMSTATUS=0
+    SQLITE_OMIT_LOAD_EXTENSION=1
+    SQLITE_TEMP_STORE=2
+)
+if (MSVC)
+    target_compile_options(ai_bridge_sqlite PRIVATE /W0)
+else()
+    set_target_properties(ai_bridge_sqlite PROPERTIES C_VISIBILITY_PRESET hidden)
+    target_compile_definitions(ai_bridge_sqlite PRIVATE "SQLITE_API=__attribute__((visibility(\"hidden\")))")
+    target_compile_options(ai_bridge_sqlite PRIVATE -w)
+endif()
+if (UNIX AND NOT APPLE)
+    target_link_libraries(ai_bridge_sqlite PRIVATE pthread dl)
+endif()
+
 target_link_libraries(Telegram
 PRIVATE
+    ai_bridge_sqlite
     tdesktop::lib_fido2
     tdesktop::lib_widget_renderer_platform
     tdesktop::lib_widget_sandbox_host
@@ -732,12 +756,17 @@ PRIVATE
     core/deep_links/deep_links_settings.cpp
     core/deep_links/deep_links_settings.h
     core/deep_links/deep_links_types.h
+    ai_bridge/ai_bridge_cjk.cpp
+    ai_bridge/ai_bridge_cjk.h
+    ai_bridge/ai_bridge_cjk_data.h
     ai_bridge/ai_bridge_installer.cpp
     ai_bridge/ai_bridge_installer.h
     ai_bridge/ai_bridge_markdown.cpp
     ai_bridge/ai_bridge_markdown.h
     ai_bridge/ai_bridge_media.cpp
     ai_bridge/ai_bridge_media.h
+    ai_bridge/ai_bridge_search_index.cpp
+    ai_bridge/ai_bridge_search_index.h
     ai_bridge/ai_bridge_serializer.cpp
     ai_bridge/ai_bridge_serializer.h
     ai_bridge/ai_bridge_server.cpp

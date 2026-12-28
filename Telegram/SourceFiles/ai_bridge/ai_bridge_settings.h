@@ -47,6 +47,9 @@ void SetExcludedPeersRaw(const QString &value);
 [[nodiscard]] bool AutoMarkdownPasteEnabled();
 void SetAutoMarkdownPasteEnabled(bool enabled);
 
+[[nodiscard]] bool LocalSearchIndexEnabled();
+void SetLocalSearchIndexEnabled(bool enabled);
+
 [[nodiscard]] bool IsPeerExcluded(not_null<PeerData*> peer);
 [[nodiscard]] bool CanSendToPeer(not_null<PeerData*> peer);
 [[nodiscard]] bool CanDeletePeer(not_null<PeerData*> peer);

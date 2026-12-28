@@ -208,6 +208,8 @@ private:
 	void escape();
 	void submit();
 	void cancelSearchRequest();
+	void triggerLocalSearch(uint64 generation);
+	void applyLocalSearchIds();
 	[[nodiscard]] PeerData *searchInPeer() const;
 	[[nodiscard]] Data::ForumTopic *searchInTopic() const;
 	[[nodiscard]] PeerData *searchFromPeer() const;
@@ -461,6 +463,8 @@ private:
 	SearchProcessState _postsProcess;
 	uint64 _searchGeneration = 0;
 	int _historiesRequest = 0; // Not real mtpRequestId.
+	std::vector<FullMsgId> _localSearchItemIds;
+	std::vector<mtpRequestId> _localHydrateRequests;
 
 	Api::PeerSearch _peerSearch;
 	Api::SingleMessageSearch _singleMessageSearch;

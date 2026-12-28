@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_session.h"
 
+#include "ai_bridge/ai_bridge_search_index.h"
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
 #include "api/api_premium.h"
@@ -3455,6 +3456,7 @@ void Session::checkFormattedDateUpdates() {
 void Session::processMessagesDeleted(
 		PeerId peerId,
 		const QVector<MTPint> &data) {
+	AiBridge::SearchIndex::DeleteMessages(_session, peerId, data);
 	Tgw::ClearMessagesStorage(_session, peerId, data);
 	const auto list = messagesList(peerId);
 	const auto affected = historyLoaded(peerId);
@@ -3489,6 +3491,7 @@ void Session::processMessagesDeleted(
 }
 
 void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
+	AiBridge::SearchIndex::DeleteNonChannelMessages(_session, data);
 	Tgw::ClearNonChannelStorage(_session, data);
 	auto toDestroy = std::vector<not_null<HistoryItem*>>();
 	auto historiesToCheck = base::flat_set<not_null<History*>>();

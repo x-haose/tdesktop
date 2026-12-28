@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_box.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "base/qt/qt_key_modifiers.h"
 #include "base/unixtime.h"
 #include "boxes/peer_list_section_headers.h"
@@ -2520,7 +2521,7 @@ void PeerListContent::checkScrollForPreload() {
 }
 
 void PeerListContent::searchQueryChanged(QString query) {
-	const auto searchWordsList = TextUtilities::PrepareSearchWords(query);
+	const auto searchWordsList = AiBridge::Cjk::PrepareQueryWords(query);
 	const auto normalizedQuery = searchWordsList.join(' ');
 	if (_normalizedSearchQuery != normalizedQuery) {
 		setSearchQuery(query, normalizedQuery);
@@ -2607,7 +2608,7 @@ void PeerListContent::restoreState(
 		}
 	}
 	auto query = state->searchQuery;
-	auto searchWords = TextUtilities::PrepareSearchWords(query);
+	auto searchWords = AiBridge::Cjk::PrepareQueryWords(query);
 	setSearchQuery(query, searchWords.join(' '));
 	for (auto peer : state->filterResults) {
 		if (auto existingRow = findRow(peer->id.value)) {

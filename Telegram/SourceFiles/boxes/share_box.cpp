@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/share_box.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "api/api_premium.h"
 #include "api/api_sending.h"
 #include "apiwrap.h"
@@ -1891,7 +1892,7 @@ bool ShareBox::Inner::hasSelected() const {
 void ShareBox::Inner::updateFilter(QString filter) {
 	_lastQuery = filter.toLower().trimmed();
 
-	auto words = TextUtilities::PrepareSearchWords(_lastQuery);
+	auto words = AiBridge::Cjk::PrepareQueryWords(_lastQuery);
 	filter = words.isEmpty() ? QString() : words.join(' ');
 	if (_filter != filter) {
 		_filter = filter;

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "api/api_chat_filters.h"
 #include "api/api_feed_events.h"
 #include "api/api_read_metrics.h"
@@ -4929,7 +4930,7 @@ void InnerWidget::applySearchState(SearchState state) {
 	const auto mentionsSearch = (newFilter == u"@"_q);
 	const auto words = mentionsSearch
 		? QStringList(newFilter)
-		: TextUtilities::PrepareSearchWords(newFilter);
+		: AiBridge::Cjk::PrepareQueryWords(newFilter);
 	newFilter = words.isEmpty() ? QString() : words.join(' ');
 	if (newFilter != _filter || otherChanged) {
 		_filter = newFilter;
@@ -4993,7 +4994,7 @@ void InnerWidget::refreshFilterResults() {
 	const auto mentionsSearch = (_filter == u"@"_q);
 	const auto words = mentionsSearch
 		? QStringList(_filter)
-		: TextUtilities::PrepareSearchWords(_filter);
+		: AiBridge::Cjk::PrepareQueryWords(_filter);
 	_filterResults.clear();
 	const auto append = [&](not_null<IndexedList*> list) {
 		const auto results = list->filtered(words);
@@ -5441,6 +5442,69 @@ void InnerWidget::searchReceived(
 		_previewCount = fullCount;
 	}
 
+	refresh();
+}
+
+void InnerWidget::mergeLocalSearchResults(
+		const std::vector<not_null<HistoryItem*>> &messages) {
+	if (_state != WidgetState::Filtered || messages.empty()) {
+		return;
+	}
+	const auto uniquePeers = uniqueSearchResults();
+	const auto globalSearch = (_searchState.tab == ChatSearchTab::MyMessages)
+		|| (_searchState.tab == ChatSearchTab::PublicPosts)
+		|| (_searchState.tab == ChatSearchTab::Archive)
+		|| (_searchState.tab == ChatSearchTab::ThisCommunity);
+	const auto key = globalSearch
+		? Key()
+		: (!_openedForum || _searchState.inChat.topic())
+		? _searchState.inChat
+		: Key(_openedForum->history());
+
+	auto existingIds = base::flat_set<FullMsgId>();
+	existingIds.reserve(_searchResults.size());
+	for (const auto &row : _searchResults) {
+		existingIds.insert(row->item()->fullId());
+	}
+
+	auto added = false;
+	for (const auto &item : messages) {
+		if (!existingIds.emplace(item->fullId()).second) {
+			continue;
+		}
+		const auto history = item->history();
+		if (uniquePeers && hasHistoryInResults(history)) {
+			continue;
+		}
+		const auto shared = std::make_shared<FakeRow*>(nullptr);
+		auto row = std::make_unique<FakeRow>(key, item, [=] {
+			repaintSearchResult(*shared, false);
+		});
+		*shared = row.get();
+		_searchResults.push_back(std::move(row));
+		trackResultsHistory(history);
+		if (uniquePeers && !history->unreadCountKnown()) {
+			history->owner().histories().requestDialogEntry(history);
+		}
+		added = true;
+	}
+	if (!added) {
+		return;
+	}
+	std::stable_sort(
+		_searchResults.begin(),
+		_searchResults.end(),
+		[](const std::unique_ptr<FakeRow> &a, const std::unique_ptr<FakeRow> &b) {
+			const auto da = a->item()->date();
+			const auto db = b->item()->date();
+			if (da != db) {
+				return da > db;
+			}
+			return a->item()->id > b->item()->id;
+		});
+	_searchedCount = std::max(_searchedCount, int(_searchResults.size()));
+	_searchWaiting = false;
+	_searchLoading = false;
 	refresh();
 }
 

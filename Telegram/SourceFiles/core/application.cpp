@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/application.h"
 
+#include "ai_bridge/ai_bridge_search_index.h"
 #include "ai_bridge/ai_bridge_server.h"
 #include "ai_bridge/ai_bridge_updater.h"
 #include "data/data_abstract_structure.h"
@@ -297,6 +298,7 @@ Application::~Application() {
 	closeAdditionalWindows();
 
 	AiBridge::Stop();
+	AiBridge::SearchIndex::Stop();
 	_private->proxyRotation = nullptr;
 	_domain->finish();
 	MTP::WebProxy::Transport::Shutdown();
@@ -462,6 +464,7 @@ void Application::run() {
 	DEBUG_LOG(("Application Info: window created..."));
 
 	startDomain();
+	AiBridge::SearchIndex::Start();
 	AiBridge::Start();
 	AiBridge::ScheduleStartupUpdateCheck();
 	startTray();

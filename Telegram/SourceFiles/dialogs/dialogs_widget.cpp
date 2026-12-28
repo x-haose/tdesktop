@@ -7,7 +7,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
 
+#include "ai_bridge/ai_bridge_search_index.h"
+#include "ai_bridge/ai_bridge_settings.h"
+#include "ai_bridge/ai_bridge_updater.h"
 #include "api/api_authorizations.h"
+#include "lang/lang_instance.h"
+#include "ui/layers/generic_box.h"
+#include "ui/widgets/labels.h"
+#include "styles/style_layers.h"
+#include <QtGui/QDesktopServices>
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -518,6 +526,12 @@ Widget::Widget(
 		) | rpl::on_next([=] {
 			checkUpdateStatus();
 		}, lifetime());
+	} else {
+		rpl::single(rpl::empty)
+			| rpl::then(AiBridge::UpdateInfoChanges())
+			| rpl::on_next([=] {
+				checkUpdateStatus();
+			}, lifetime());
 	}
 
 	_cancelSearch->setClickedCallback([=] {
@@ -2661,9 +2675,112 @@ QPixmap Widget::grabForFolderSlideAnimation() {
 }
 
 void Widget::checkUpdateStatus() {
-	Expects(!Core::UpdaterDisabled());
-
 	if (_layout == Layout::Child) {
+		return;
+	}
+
+	if (Core::UpdaterDisabled()) {
+		const auto info = AiBridge::LatestUpdateInfo();
+		// Show the native bottom-left blue bar as soon as background pre-download
+		// is verified & ready to install (like official Telegram), or immediately
+		// when auto-update download is disabled and a newer release was detected.
+		const auto showBar = info.readyToInstall
+			|| (info.updateAvailable && !cAutoUpdate());
+		if (showBar) {
+			if (!_updateTelegram) {
+				_updateTelegram.create(
+					this,
+					tr::lng_update_telegram(tr::now),
+					st::dialogsUpdateButton,
+					st::dialogsInstallUpdate,
+					st::dialogsInstallUpdateOver,
+					true);
+				_updateTelegram->show();
+				const auto controller = this->controller();
+				_updateTelegram->setClickedCallback([=] {
+					const auto latest = AiBridge::LatestUpdateInfo();
+					const auto langTr = [](
+							const QString &zhHans,
+							const QString &zhHant,
+							const QString &en) {
+						const auto id = Lang::Id().toLower();
+						const auto base = Lang::GetInstance().baseId().toLower();
+						if (id.contains(u"hant"_q) || id.contains(u"tw"_q) || id.contains(u"hk"_q)
+							|| base.contains(u"hant"_q) || base.contains(u"tw"_q) || base.contains(u"hk"_q)) {
+							return zhHant;
+						}
+						if (id.startsWith(u"zh"_q) || base.startsWith(u"zh"_q)) {
+							return zhHans;
+						}
+						return en;
+					};
+					controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+						box->setTitle(tr::lng_settings_version_info());
+						const auto readyHint = latest.readyToInstall
+							? langTr(
+								u"\n（安装包已在后台下载并通过 SHA-256 校验，点击下方按钮立即重启生效）"_q,
+								u"\n（安裝包已在背景下載並通過 SHA-256 校驗，點擊下方按鈕立即重啟生效）"_q,
+								u"\n(Update archive is already downloaded & SHA-256 verified; click below to restart now.)"_q)
+							: QString();
+						const auto statusText = langTr(
+							u"当前版本：%1\n最新版本：%2%3\n\n%4"_q,
+							u"目前版本：%1\n最新版本：%2%3\n\n%4"_q,
+							u"Current: %1\nLatest: %2%3\n\n%4"_q).arg(
+								latest.currentTag,
+								latest.latestTag,
+								readyHint,
+								latest.releaseNotes.left(600));
+						const auto label = box->addRow(object_ptr<Ui::FlatLabel>(
+							box,
+							rpl::single(statusText),
+							st::boxLabel));
+						if (!latest.assetUrl.isEmpty()) {
+							box->addButton(rpl::single(latest.readyToInstall
+								? langTr(
+									u"立即重启并更新"_q,
+									u"立即重啟並更新"_q,
+									u"Restart to Update"_q)
+								: langTr(
+									u"一键下载并安装"_q,
+									u"一鍵下載並安裝"_q,
+									u"Download & Install"_q)), [=] {
+								AiBridge::DownloadAndInstallUpdate(
+									latest,
+									crl::guard(label, [=](int, QString msg) {
+										label->setText(msg);
+									}),
+									crl::guard(box, [=](bool ok, QString msg) {
+										label->setText(msg);
+										controller->showToast(msg);
+										if (ok) {
+											box->closeBox();
+										}
+									}));
+							});
+						}
+						box->addLeftButton(rpl::single(langTr(
+							u"打开发布页"_q,
+							u"開啟發佈頁"_q,
+							u"Open Releases"_q)), [=] {
+							QDesktopServices::openUrl(QUrl(
+								latest.htmlUrl.isEmpty()
+									? AiBridge::ReleasesPageUrl()
+									: latest.htmlUrl));
+						});
+						box->addButton(tr::lng_close(), [=] {
+							box->closeBox();
+						});
+					}));
+				});
+				if (_connecting) {
+					_connecting->raise();
+				}
+				updateControlsGeometry();
+			}
+		} else if (_updateTelegram) {
+			_updateTelegram.destroy();
+			updateControlsGeometry();
+		}
 		return;
 	}
 
@@ -3226,6 +3343,7 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 			_migratedProcess.lastId = 0;
 			cancelSearchRequest();
 			searchReceived(fromStartType, i->second, process, true);
+			triggerLocalSearch(_searchGeneration);
 			result = true;
 		}
 	} else if (_searchQuery != query
@@ -3311,6 +3429,7 @@ bool Widget::search(bool inCache, SearchRequestDelay delay) {
 			requestMessages(true);
 		}
 		_inner->searchRequested(true);
+		triggerLocalSearch(_searchGeneration);
 	} else {
 		_inner->searchRequested(false);
 	}
@@ -3796,6 +3915,9 @@ void Widget::searchReceived(
 		return std::vector<not_null<HistoryItem*>>();
 	});
 	_inner->searchReceived(messages, inject, type, fullCount);
+	if (!type.posts && !_localSearchItemIds.empty()) {
+		applyLocalSearchIds();
+	}
 
 	process->requestId = 0;
 	listScrollUpdated();
@@ -5140,11 +5262,176 @@ void Widget::scrollToEntry(const RowDescriptor &entry) {
 
 void Widget::cancelSearchRequest() {
 	++_searchGeneration;
+	_localSearchItemIds.clear();
+	for (const auto reqId : base::take(_localHydrateRequests)) {
+		session().api().request(reqId).cancel();
+	}
 	session().api().request(base::take(_searchProcess.requestId)).cancel();
 	session().api().request(base::take(_migratedProcess.requestId)).cancel();
 	session().api().request(base::take(_postsProcess.requestId)).cancel();
 	session().data().histories().cancelRequest(
 		base::take(_historiesRequest));
+}
+
+void Widget::applyLocalSearchIds() {
+	if (_inner->state() != WidgetState::Filtered || _localSearchItemIds.empty()) {
+		return;
+	}
+	const auto inPeer = searchInPeer();
+	const auto archiveOnly = !inPeer && (_searchQueryTab == ChatSearchTab::Archive);
+	auto items = std::vector<not_null<HistoryItem*>>();
+	items.reserve(_localSearchItemIds.size());
+	for (const auto &fullId : _localSearchItemIds) {
+		const auto item = session().data().message(fullId);
+		if (!item) {
+			continue;
+		}
+		if (!inPeer) {
+			const auto peer = item->history()->peer;
+			if (_searchQueryFilter == ChatTypeFilter::Private && !peer->isUser()) {
+				continue;
+			} else if (_searchQueryFilter == ChatTypeFilter::Groups
+				&& !peer->isChat() && !peer->isMegagroup()) {
+				continue;
+			} else if (_searchQueryFilter == ChatTypeFilter::Channels
+				&& !peer->isBroadcast()) {
+				continue;
+			}
+			const auto folder = item->history()->folder();
+			const auto inArchive = (folder && folder->id() == Data::Folder::kId);
+			if (archiveOnly && !inArchive) {
+				continue;
+			} else if (!archiveOnly && !_searchQueryFromArchive && inArchive) {
+				continue;
+			}
+		}
+		items.push_back(item);
+	}
+	if (!items.empty()) {
+		_inner->mergeLocalSearchResults(items);
+		listScrollUpdated();
+		update();
+	}
+}
+
+void Widget::triggerLocalSearch(uint64 generation) {
+	if (!AiBridge::LocalSearchIndexEnabled()
+		|| _searchState.tab == ChatSearchTab::PublicPosts
+		|| !_searchQueryTags.empty()) {
+		return;
+	}
+	const auto trimmed = _searchQuery.trimmed();
+	if (trimmed.isEmpty()) {
+		return;
+	}
+	const auto inPeer = searchInPeer();
+	const auto topic = searchInTopic();
+	auto opts = AiBridge::SearchIndex::SearchQueryOptions{
+		.query = trimmed,
+		.peerId = inPeer ? inPeer->id.value : 0,
+		.fromId = _searchQueryFrom ? _searchQueryFrom->id.value : 0,
+		.topicId = topic ? topic->rootId().bare : 0,
+		.limit = 60,
+	};
+	const auto weak = base::make_weak(this);
+	AiBridge::SearchIndex::SearchAsync(
+		session().userId().bare,
+		std::move(opts),
+		[weak, generation](AiBridge::SearchIndex::SearchResultBatch batch) {
+			if (!weak
+				|| weak->_searchGeneration != generation
+				|| weak->_inner->state() != WidgetState::Filtered) {
+				return;
+			}
+			auto nonChannelIds = QVector<MTPInputMessage>();
+			auto byChannel = base::flat_map<not_null<ChannelData*>, QVector<MTPInputMessage>>();
+			auto hydrateCount = 0;
+			constexpr auto kMaxHydrateTotal = 30;
+			constexpr auto kMaxHydrateChannels = 5;
+
+			for (const auto &hit : batch.hits) {
+				const auto peerId = PeerId(hit.peerId);
+				const auto msgId = MsgId(hit.msgId);
+				const auto fullId = FullMsgId(peerId, msgId);
+				if (weak->session().data().message(fullId)) {
+					weak->_localSearchItemIds.push_back(fullId);
+					continue;
+				}
+				if (hydrateCount >= kMaxHydrateTotal) {
+					continue;
+				}
+				const auto peer = weak->session().data().peerLoaded(peerId);
+				if (!peer) {
+					continue;
+				}
+				if (const auto channel = peer->asChannel()) {
+					if (byChannel.contains(channel)
+						|| int(byChannel.size()) < kMaxHydrateChannels) {
+						byChannel[channel].push_back(MTP_inputMessageID(MTP_int(msgId.bare)));
+						++hydrateCount;
+					}
+				} else {
+					nonChannelIds.push_back(MTP_inputMessageID(MTP_int(msgId.bare)));
+					++hydrateCount;
+				}
+			}
+
+			if (!weak->_localSearchItemIds.empty()) {
+				weak->applyLocalSearchIds();
+			}
+
+			const auto handleHydrated = [weak, generation](const MTPmessages_Messages &res) {
+				if (!weak
+					|| weak->_searchGeneration != generation
+					|| weak->_inner->state() != WidgetState::Filtered) {
+					return;
+				}
+				auto &owner = weak->session().data();
+				auto ingest = [&](const MTPVector<MTPMessage> &msgs) {
+					for (const auto &m : msgs.v) {
+						const auto peerId = PeerFromMessage(m);
+						if (!owner.peerLoaded(peerId) || !DateFromMessage(m)) {
+							continue;
+						}
+						const auto item = owner.addNewMessage(
+							m,
+							MessageFlags(),
+							NewMessageType::Existing);
+						weak->_localSearchItemIds.push_back(item->fullId());
+					}
+				};
+				res.match([&](const MTPDmessages_messages &d) {
+					owner.processUsers(d.vusers());
+					owner.processChats(d.vchats());
+					ingest(d.vmessages());
+				}, [&](const MTPDmessages_messagesSlice &d) {
+					owner.processUsers(d.vusers());
+					owner.processChats(d.vchats());
+					ingest(d.vmessages());
+				}, [&](const MTPDmessages_channelMessages &d) {
+					owner.processUsers(d.vusers());
+					owner.processChats(d.vchats());
+					ingest(d.vmessages());
+				}, [](const MTPDmessages_messagesNotModified &) {
+				});
+				weak->applyLocalSearchIds();
+			};
+
+			if (!nonChannelIds.isEmpty()) {
+				const auto reqId = weak->session().api().request(
+					MTPmessages_GetMessages(MTP_vector<MTPInputMessage>(nonChannelIds))
+				).done(handleHydrated).send();
+				weak->_localHydrateRequests.push_back(reqId);
+			}
+			for (const auto &[channel, ids] : byChannel) {
+				const auto reqId = weak->session().api().request(
+					MTPchannels_GetMessages(
+						channel->inputChannel(),
+						MTP_vector<MTPInputMessage>(ids))
+				).done(handleHydrated).send();
+				weak->_localHydrateRequests.push_back(reqId);
+			}
+		});
 }
 
 PeerData *Widget::searchInPeer() const {

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_advanced.h"
 
 #include "ai_bridge/ai_bridge_installer.h"
+#include "ai_bridge/ai_bridge_search_index.h"
 #include "ai_bridge/ai_bridge_server.h"
 #include "ai_bridge/ai_bridge_settings.h"
 #include "ai_bridge/ai_bridge_updater.h"
@@ -23,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/connection_box.h"
 #include "boxes/download_path_box.h"
 #include "core/application.h"
+#include "core/click_handler_types.h"
 #include "core/core_settings.h"
 #include "core/file_utilities.h"
 #include "core/launcher.h"
@@ -1156,8 +1158,171 @@ void SubscribeToUpdateChecker(
 	}, options->lifetime());
 }
 
+[[nodiscard]] QString AiBridgeTr(
+	const QString &zhHans,
+	const QString &zhHant,
+	const QString &en);
+
 void BuildUpdateSection(SectionBuilder &builder, bool atTop) {
 	if (!HasUpdate()) {
+		// Native "Version and Updates" section backed by our custom fork's
+		// GitHub Releases updater (official tdesktop updater is disabled so it
+		// can never overwrite our custom build with stock Telegram).
+		const auto controller = builder.controller();
+		if (!controller) {
+			return;
+		}
+		if (!atTop) {
+			builder.addDivider();
+		}
+		builder.addSkip();
+		builder.addSubsectionTitle({
+			.id = u"advanced/version"_q,
+			.title = tr::lng_settings_version_info(),
+			.keywords = { u"version"_q, u"update"_q, u"check"_q, u"github"_q, u"版本"_q, u"更新"_q },
+		});
+
+		const auto autoToggle = builder.addButton({
+			.id = u"advanced/auto_update"_q,
+			.title = tr::lng_settings_update_automatically(),
+			.st = &st::settingsButtonNoIcon,
+			.toggled = rpl::single(cAutoUpdate()),
+			.keywords = { u"update"_q, u"automatic"_q, u"version"_q, u"自动更新"_q, u"自動更新"_q },
+		});
+		if (autoToggle) {
+			autoToggle->toggledValue(
+			) | rpl::filter([](bool checked) {
+				return (checked != cAutoUpdate());
+			}) | rpl::on_next([](bool checked) {
+				cSetAutoUpdate(checked);
+				Local::writeSettings();
+				if (checked) {
+					AiBridge::CheckForUpdates();
+				}
+			}, autoToggle->lifetime());
+		}
+
+		const auto updateLabel = [] {
+			const auto info = AiBridge::LatestUpdateInfo();
+			if (info.checking) {
+				return AiBridgeTr(u"检查中..."_q, u"檢查中..."_q, u"Checking..."_q);
+			} else if (info.downloading) {
+				return AiBridgeTr(
+					u"后台下载中 %1%"_q,
+					u"背景下載中 %1%"_q,
+					u"Downloading %1%"_q).arg(info.downloadPercent);
+			} else if (info.readyToInstall && !info.latestTag.isEmpty()) {
+				return AiBridgeTr(
+					u"%1 已就绪（点击重启）"_q,
+					u"%1 已就緒（點擊重啟）"_q,
+					u"%1 ready (restart)"_q).arg(info.latestTag);
+			} else if (info.updateAvailable && !info.latestTag.isEmpty()) {
+				return AiBridgeTr(
+					u"发现新版 %1"_q,
+					u"發現新版 %1"_q,
+					u"Update %1"_q).arg(info.latestTag);
+			}
+			return info.currentTag;
+		};
+		builder.addButton({
+			.id = u"advanced/check_update"_q,
+			.title = tr::lng_settings_check_now(),
+			.st = &st::settingsButtonNoIcon,
+			.label = rpl::single(rpl::empty)
+				| rpl::then(AiBridge::UpdateInfoChanges())
+				| rpl::map(updateLabel),
+			.onClick = [=] {
+				AiBridge::CheckForUpdates([=](AiBridge::UpdateInfo info) {
+					controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+						box->setTitle(tr::lng_settings_version_info());
+						const auto readyHint = info.readyToInstall
+							? AiBridgeTr(
+								u"\n（安装包已在后台下载并通过 SHA-256 校验，点击立即重启生效）"_q,
+								u"\n（安裝包已在背景下載並通過 SHA-256 校驗，點擊立即重啟生效）"_q,
+								u"\n(Downloaded & SHA-256 verified in background; click to restart now.)"_q)
+							: QString();
+						const auto statusText = !info.error.isEmpty()
+							? AiBridgeTr(
+								u"当前版本：%1\n检查失败：%2"_q,
+								u"目前版本：%1\n檢查失敗：%2"_q,
+								u"Current: %1\nCheck failed: %2"_q).arg(info.currentTag, info.error)
+							: info.updateAvailable
+							? AiBridgeTr(
+								u"当前版本：%1\n最新版本：%2%3\n\n%4"_q,
+								u"目前版本：%1\n最新版本：%2%3\n\n%4"_q,
+								u"Current: %1\nLatest: %2%3\n\n%4"_q).arg(
+									info.currentTag,
+									info.latestTag,
+									readyHint,
+									info.releaseNotes.left(600))
+							: AiBridgeTr(
+								u"当前已是最新版本：%1"_q,
+								u"目前已是最新版本：%1"_q,
+								u"You are up to date: %1"_q).arg(info.currentTag);
+						const auto label = box->addRow(object_ptr<Ui::FlatLabel>(
+							box,
+							rpl::single(statusText),
+							st::boxLabel));
+						if (info.updateAvailable && !info.assetUrl.isEmpty()) {
+							box->addButton(rpl::single(info.readyToInstall
+								? AiBridgeTr(
+									u"立即重启并更新"_q,
+									u"立即重啟並更新"_q,
+									u"Restart to Update"_q)
+								: AiBridgeTr(
+									u"一键下载并安装"_q,
+									u"一鍵下載並安裝"_q,
+									u"Download & Install"_q)), [=] {
+								AiBridge::DownloadAndInstallUpdate(
+									info,
+									crl::guard(label, [=](int, QString msg) {
+										label->setText(msg);
+									}),
+									crl::guard(box, [=](bool ok, QString msg) {
+										label->setText(msg);
+										controller->showToast(msg);
+										if (ok) {
+											box->closeBox();
+										}
+									}));
+							});
+						}
+						box->addLeftButton(rpl::single(AiBridgeTr(
+							u"打开发布页"_q,
+							u"開啟發佈頁"_q,
+							u"Open Releases"_q)), [=] {
+							QDesktopServices::openUrl(QUrl(
+								info.htmlUrl.isEmpty()
+									? AiBridge::ReleasesPageUrl()
+									: info.htmlUrl));
+						});
+						box->addButton(tr::lng_close(), [=] {
+							box->closeBox();
+						});
+					}));
+				}, true);
+			},
+			.keywords = { u"update"_q, u"check"_q, u"version"_q, u"release"_q, u"github"_q, u"更新"_q, u"版本"_q },
+		});
+
+		builder.addButton({
+			.id = u"advanced/update_channel"_q,
+			.title = rpl::single(AiBridgeTr(
+				u"订阅更新通知频道（秒级推送）"_q,
+				u"訂閱更新通知頻道（秒級推播）"_q,
+				u"Subscribe to Update Channel (Instant Push)"_q)),
+			.st = &st::settingsButtonNoIcon,
+			.label = rpl::single(u"@"_q + AiBridge::UpdateChannelUsername()),
+			.onClick = [=] {
+				UrlClickHandler::Open(AiBridge::UpdateChannelUrl());
+			},
+			.keywords = { u"update"_q, u"channel"_q, u"push"_q, u"频道"_q, u"頻道"_q, u"推送"_q, u"推播"_q },
+		});
+
+		builder.addSkip();
+		if (atTop) {
+			builder.addDivider();
+		}
 		return;
 	}
 	const auto container = builder.container();
@@ -1657,93 +1822,6 @@ void BuildAiBridgeSection(SectionBuilder &builder) {
 		.keywords = { u"ai"_q, u"wait"_q, u"watch"_q, u"stop"_q, u"监控"_q, u"監控"_q, u"停止"_q },
 	});
 
-	const auto updateLabel = [] {
-		const auto info = AiBridge::LatestUpdateInfo();
-		if (info.checking) {
-			return AiBridgeTr(u"检查中..."_q, u"檢查中..."_q, u"Checking..."_q);
-		} else if (info.updateAvailable && !info.latestTag.isEmpty()) {
-			return AiBridgeTr(
-				u"发现新版 %1"_q,
-				u"發現新版 %1"_q,
-				u"Update %1"_q).arg(info.latestTag);
-		}
-		return info.currentTag;
-	};
-	builder.addButton({
-		.id = u"advanced/ai_bridge_check_updates"_q,
-		.title = rpl::single(AiBridgeTr(
-			u"检查自定义版更新 (GitHub)"_q,
-			u"檢查自訂版更新 (GitHub)"_q,
-			u"Check Custom Fork Updates (GitHub)"_q)),
-		.st = &st::settingsButtonNoIcon,
-		.label = rpl::single(rpl::empty)
-			| rpl::then(AiBridge::UpdateInfoChanges())
-			| rpl::map(updateLabel),
-		.onClick = [=] {
-			AiBridge::CheckForUpdates([=](AiBridge::UpdateInfo info) {
-				controller->show(Box([=](not_null<Ui::GenericBox*> box) {
-					box->setTitle(rpl::single(AiBridgeTr(
-						u"自定义版更新"_q,
-						u"自訂版更新"_q,
-						u"Custom Fork Updates"_q)));
-					const auto statusText = !info.error.isEmpty()
-						? AiBridgeTr(
-							u"当前版本：%1\n检查失败：%2"_q,
-							u"目前版本：%1\n檢查失敗：%2"_q,
-							u"Current: %1\nCheck failed: %2"_q).arg(info.currentTag, info.error)
-						: info.updateAvailable
-						? AiBridgeTr(
-							u"当前版本：%1\n最新版本：%2\n\n%3"_q,
-							u"目前版本：%1\n最新版本：%2\n\n%3"_q,
-							u"Current: %1\nLatest: %2\n\n%3"_q).arg(
-								info.currentTag,
-								info.latestTag,
-								info.releaseNotes.left(600))
-						: AiBridgeTr(
-							u"当前已是最新版本：%1"_q,
-							u"目前已是最新版本：%1"_q,
-							u"You are up to date: %1"_q).arg(info.currentTag);
-					const auto label = box->addRow(object_ptr<Ui::FlatLabel>(
-						box,
-						rpl::single(statusText),
-						st::boxLabel));
-					if (info.updateAvailable && !info.assetUrl.isEmpty()) {
-						box->addButton(rpl::single(AiBridgeTr(
-							u"一键下载并安装"_q,
-							u"一鍵下載並安裝"_q,
-							u"Download & Install"_q)), [=] {
-							AiBridge::DownloadAndInstallUpdate(
-								info,
-								crl::guard(label, [=](int, QString msg) {
-									label->setText(msg);
-								}),
-								crl::guard(box, [=](bool ok, QString msg) {
-									label->setText(msg);
-									controller->showToast(msg);
-									if (ok) {
-										box->closeBox();
-									}
-								}));
-						});
-					}
-					box->addLeftButton(rpl::single(AiBridgeTr(
-						u"打开发布页"_q,
-						u"開啟發佈頁"_q,
-						u"Open Releases"_q)), [=] {
-						QDesktopServices::openUrl(QUrl(
-							info.htmlUrl.isEmpty()
-								? AiBridge::ReleasesPageUrl()
-								: info.htmlUrl));
-					});
-					box->addButton(tr::lng_close(), [=] {
-						box->closeBox();
-					});
-				}));
-			});
-		},
-		.keywords = { u"ai"_q, u"update"_q, u"release"_q, u"github"_q, u"更新"_q, u"版本"_q },
-	});
-
 	builder.addButton({
 		.id = u"advanced/ai_bridge_copy_url"_q,
 		.title = rpl::single(AiBridgeTr(
@@ -2001,6 +2079,143 @@ void BuildAiBridgeSection(SectionBuilder &builder) {
 			AiBridge::SetAutoMarkdownPasteEnabled(value);
 		}, mdToggle->lifetime());
 	}
+
+	const auto localSearchToggle = builder.addButton({
+		.id = u"advanced/ai_bridge_local_search_index"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"启用本地中文全文搜索索引 (FTS5)"_q,
+			u"啟用本機中文全文搜尋索引 (FTS5)"_q,
+			u"Enable Local Chinese Full-Text Search Index (FTS5)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(AiBridge::LocalSearchIndexEnabled()),
+		.keywords = {
+			u"search"_q, u"chinese"_q, u"cjk"_q, u"fts"_q, u"pinyin"_q,
+			u"搜索"_q, u"搜尋"_q, u"中文"_q, u"索引"_q, u"拼音"_q,
+		},
+	});
+	if (localSearchToggle) {
+		localSearchToggle->toggledValue(
+		) | rpl::filter([](bool value) {
+			return (value != AiBridge::LocalSearchIndexEnabled());
+		}) | rpl::on_next([](bool value) {
+			AiBridge::SetLocalSearchIndexEnabled(value);
+		}, localSearchToggle->lifetime());
+	}
+
+	const auto activeUserId = controller->session().userId().bare;
+	const auto searchIndexLabel = [=] {
+		const auto st = AiBridge::SearchIndex::Stats(activeUserId);
+		if (st.syncRunning) {
+			return AiBridgeTr(
+				u"同步中 %1/%2"_q,
+				u"同步中 %1/%2"_q,
+				u"Syncing %1/%2"_q).arg(st.syncChatsDone).arg(st.syncChatsTotal);
+		}
+		const auto mb = double(st.dbSizeBytes) / (1024.0 * 1024.0);
+		return AiBridgeTr(
+			u"%1 条 · %2 MB"_q,
+			u"%1 條 · %2 MB"_q,
+			u"%1 msgs · %2 MB"_q)
+			.arg(st.messageCount)
+			.arg(QString::number(mb, 'f', 1));
+	};
+	builder.addButton({
+		.id = u"advanced/ai_bridge_local_search_manage"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"管理本地中文搜索索引"_q,
+			u"管理本機中文搜尋索引"_q,
+			u"Manage Local Chinese Search Index"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(rpl::empty)
+			| rpl::then(AiBridge::SearchIndex::StatusChanges())
+			| rpl::map(searchIndexLabel),
+		.onClick = [=] {
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				box->setTitle(rpl::single(AiBridgeTr(
+					u"本地中文搜索索引 (SQLite FTS5)"_q,
+					u"本機中文搜尋索引 (SQLite FTS5)"_q,
+					u"Local Chinese Search Index (SQLite FTS5)"_q)));
+				const auto formatInfo = [=] {
+					const auto st = AiBridge::SearchIndex::Stats(activeUserId);
+					const auto mb = double(st.dbSizeBytes) / (1024.0 * 1024.0);
+					auto text = AiBridgeTr(
+						u"已索引消息：%1 条（覆盖 %2 个会话）\n索引体积：%3 MB\n\n"
+						u"说明：已自动开启联系人/群组/话题的中文任意子串、简繁互通与拼音搜索；"
+						u"聊天消息会在日常浏览和收发时自动后台写入本地 FTS5 索引，并在群内/全局搜索及 AI MCP 中自动融合。\n\n"
+						u"如需立即搜索历史老消息，可点击下方按钮在后台低频同步最近 80 个会话（每会话最多 2000 条，不占额外内存）。"_q,
+						u"已索引訊息：%1 條（涵蓋 %2 個會話）\n索引大小：%3 MB\n\n"
+						u"說明：已自動開啟聯絡人/群組/話題的中文任意子字串、簡繁互通與拼音搜尋；"
+						u"聊天訊息會在日常瀏覽與收發時自動背景寫入本機 FTS5 索引，並在群內/全域搜尋及 AI MCP 中自動融合。\n\n"
+						u"如需立即搜尋歷史舊訊息，可點擊下方按鈕在背景低頻同步最近 80 個會話（每會話最多 2000 條，不佔額外記憶體）。"_q,
+						u"Indexed messages: %1 across %2 chats\nDatabase size: %3 MB\n\n"
+						u"Contacts/chats/topics support CJK substring, Trad/Simp, and Pinyin search. "
+						u"Chat messages are passively indexed into local SQLite FTS5 and merged into native & MCP search.\n\n"
+						u"Click below to politely sync up to 80 recent chats (2000 msgs/chat) in the background."_q)
+						.arg(st.messageCount)
+						.arg(st.chatCount)
+						.arg(QString::number(mb, 'f', 2));
+					if (st.syncRunning) {
+						text += AiBridgeTr(
+							u"\n\n当前同步进度：%1/%2（%3，已新增 %4 条）"_q,
+							u"\n\n目前同步進度：%1/%2（%3，已新增 %4 條）"_q,
+							u"\n\nSync progress: %1/%2 (%3, +%4 msgs)"_q)
+							.arg(st.syncChatsDone)
+							.arg(st.syncChatsTotal)
+							.arg(st.syncStatusText)
+							.arg(st.syncMessagesAdded);
+					}
+					return text;
+				};
+				const auto infoLabel = box->addRow(object_ptr<Ui::FlatLabel>(
+					box,
+					rpl::single(formatInfo()),
+					st::boxLabel));
+				AiBridge::SearchIndex::StatusChanges(
+				) | rpl::on_next([=] {
+					infoLabel->setText(formatInfo());
+				}, infoLabel->lifetime());
+
+				const auto isRunning = AiBridge::SearchIndex::IsHistorySyncRunning(activeUserId);
+				box->addButton(rpl::single(isRunning
+					? AiBridgeTr(u"停止同步"_q, u"停止同步"_q, u"Stop Sync"_q)
+					: AiBridgeTr(u"同步最近会话历史"_q, u"同步最近會話歷史"_q, u"Sync Recent Chats"_q)), [=] {
+					if (AiBridge::SearchIndex::IsHistorySyncRunning(activeUserId)) {
+						AiBridge::SearchIndex::StopHistorySync(activeUserId);
+						controller->showToast(AiBridgeTr(
+							u"已停止后台索引同步"_q,
+							u"已停止背景索引同步"_q,
+							u"Stopped background index sync"_q));
+					} else {
+						AiBridge::SearchIndex::StartHistorySync(&controller->session(), nullptr, 80, 2000);
+						controller->showToast(AiBridgeTr(
+							u"已开始后台同步最近 80 个会话历史"_q,
+							u"已開始背景同步最近 80 個會話歷史"_q,
+							u"Started background sync for 80 recent chats"_q));
+					}
+					box->closeBox();
+				});
+				box->addLeftButton(rpl::single(AiBridgeTr(
+					u"清空索引"_q,
+					u"清空索引"_q,
+					u"Clear Index"_q)), [=] {
+					AiBridge::SearchIndex::ClearAccount(activeUserId, [=] {
+						controller->showToast(AiBridgeTr(
+							u"已清空当前账号的本地搜索索引"_q,
+							u"已清空目前帳號的本機搜尋索引"_q,
+							u"Cleared local search index for this account"_q));
+					});
+					box->closeBox();
+				});
+				box->addButton(tr::lng_close(), [=] {
+					box->closeBox();
+				});
+			}));
+		},
+		.keywords = {
+			u"search"_q, u"chinese"_q, u"index"_q, u"fts"_q, u"sync"_q,
+			u"搜索"_q, u"搜尋"_q, u"中文"_q, u"索引"_q, u"同步"_q,
+		},
+	});
 
 	builder.addSkip();
 }

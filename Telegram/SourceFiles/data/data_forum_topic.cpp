@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_forum_topic.h"
 
+#include "ai_bridge/ai_bridge_cjk.h"
 #include "api/api_unread_things.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
@@ -526,6 +527,12 @@ void ForumTopic::indexTitleParts() {
 	for (const auto &name : namesList) {
 		_titleWords.insert(name);
 		_titleFirstLetters.insert(name[0]);
+	}
+	for (const auto &entry : toIndexList) {
+		AiBridge::Cjk::AppendIndexWords(
+			entry,
+			_titleWords,
+			_titleFirstLetters);
 	}
 }
 

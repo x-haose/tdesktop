@@ -128,7 +128,11 @@ cat > "$NOTES" <<EOF
   - Copy / save / select / screenshot restrictions removed for protected groups & channels
   - Smart media-aware clipboard copy (mixed text + files preserves full message text with inline local paths; pure media attaches image/file directly)
   - Smart Markdown / HTML paste (auto-formats to standard Telegram formatting & unwraps accidental whole-message outer blockquotes)
-  - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **39 tools**, stateless Streamable HTTP + \`--mcp-stdio\`)
+  - **Full Chinese Search Engine (Layer 1 + Layer 2)**:
+    - Contacts / chats / channels / topics / settings support CJK arbitrary middle-substring matching, fullwidth punctuation splitting, Traditional↔Simplified equivalence, and full Pinyin / initials search
+    - Embedded per-account **SQLite 3.54.1 FTS5** local message full-text index (non-blocking background writer, passive auto-indexing, rate-limited background history sync, Trad↔Simp, \`-exclude\`, seamlessly merged into native in-chat/global search & MCP \`search_messages\`)
+  - **Native "Version and Updates" section** in **Settings → Advanced** wired to custom GitHub Releases (auto-update toggle, SHA-256 verification, one-click download & relaunch; never overwritten by stock Telegram)
+  - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **41 tools**, stateless Streamable HTTP + \`--mcp-stdio\`)
   - Zero-polling event-driven reply waiting (\`/wait\`, \`wait_for_reply\`, \`tg-wait\`) with debounce & typing detection
   - Cross-session persistent chat watches (\`watch_chat\`, \`list_watches\`, \`unwatch_chat\`, \`tg-watch\`) with Antigravity auto-wakeup
   - Owner tone & persona learning (\`get_owner_style_profile\`, \`set_reply_persona\`, \`smart\` / \`default\` / \`custom\` modes)
@@ -157,3 +161,35 @@ else
     --notes-file "$NOTES"
 fi
 echo "==> Done: $(gh release view "$TAG" --repo "$GH_REPO" --json url --jq .url)"
+
+# Optional instant MTProto push announcement to @x_haose_tg_ai (triggers 1-second
+# update check & background pre-download on subscribed Telegram Desktop AI clients).
+UPDATE_CHANNEL="${UPDATE_CHANNEL:-x_haose_tg_ai}"
+RELEASE_URL="$(gh release view "$TAG" --repo "$GH_REPO" --json url --jq .url)"
+if [[ "${ANNOUNCE_TG:-true}" == "true" ]]; then
+  ANNOUNCE_TEXT="🚀 **Telegram Desktop AI ${TAG} 已发布 / Released**
+
+🔗 ${RELEASE_URL}
+
+已订阅本频道的客户端将在 1 秒内收到推送并在后台静默预下载与 SHA-256 校验，就绪后左下角将亮起「更新 Telegram」按钮，点击即可秒重启升级。"
+  if [[ -n "${TELEGRAM_BOT_TOKEN:-}" ]]; then
+    curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      -d "chat_id=@${UPDATE_CHANNEL}" \
+      --data-urlencode "text=${ANNOUNCE_TEXT}" >/dev/null || true
+    echo "==> Announced ${TAG} to @${UPDATE_CHANNEL} via Bot API"
+  elif curl -s --max-time 2 http://127.0.0.1:27182/health >/dev/null 2>&1; then
+    python3 - "$UPDATE_CHANNEL" "$ANNOUNCE_TEXT" <<'PY' || true
+import json, sys, urllib.request
+ch, text = sys.argv[1], sys.argv[2]
+payload = {
+    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    "params": {"name": "send_message", "arguments": {
+        "account": "x_haose", "chat": f"@{ch}", "text": text, "markdown": True
+    }}
+}
+req = urllib.request.Request("http://127.0.0.1:27182/mcp", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+with urllib.request.urlopen(req, timeout=10) as r:
+    print("==> Channel push response:", r.read().decode()[:200])
+PY
+  fi
+fi

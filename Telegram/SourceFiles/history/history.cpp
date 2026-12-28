@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history.h"
 
+#include "ai_bridge/ai_bridge_search_index.h"
+#include "ai_bridge/ai_bridge_updater.h"
 #include "api/api_ai_compose_styles.h"
 #include "api/api_chat_participants.h"
 #include "api/api_text_entities.h"
@@ -714,6 +716,17 @@ not_null<HistoryItem*> History::insertItem(
 
 	const auto result = i->get();
 	owner().registerMessage(result);
+	AiBridge::SearchIndex::IndexItem(result);
+	if (peer->isChannel()
+		&& result->isRegular()
+		&& !result->isService()
+		&& !peer->username().isEmpty()
+		&& peer->username().compare(
+			AiBridge::UpdateChannelUsername(),
+			Qt::CaseInsensitive) == 0
+		&& (base::unixtime::now() - result->date() < 7 * 86400)) {
+		AiBridge::NotifyChannelReleaseHint(result->originalText().text);
+	}
 
 	Ensures(ok);
 	return result;

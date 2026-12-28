@@ -1,20 +1,16 @@
 name: Custom Multi-Platform Release
 
 on:
-  push:
-    tags:
-      - 'v*-ai.*'
-      - 'v*-custom.*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v7.5.4-ai.2)'
+        description: 'Release tag name (e.g. v7.5.4-ai.4)'
         required: true
-        default: 'v7.5.4-ai.2'
+        default: 'v7.5.4-ai.4'
       build_macos:
-        description: 'Build macOS arm64'
+        description: 'Build macOS arm64 (disable when already built locally)'
         type: boolean
-        default: true
+        default: false
       build_windows:
         description: 'Build Windows x64 portable'
         type: boolean
@@ -23,6 +19,10 @@ on:
         description: 'Build Linux x64 static'
         type: boolean
         default: true
+
+concurrency:
+  group: custom-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -326,6 +326,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.build_linux
     runs-on: ubuntu-latest
     env:
+      PREBUILT_IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env:latest
       IMAGE_TAG: tdesktop:centos_env
     steps:
       - name: Checkout repository with submodules
@@ -333,7 +334,23 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Prepare Dockerfile
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
+        with:
+          tool-cache: true
+
+      - name: Pull official prebuilt centos_env image (fast path)
+        id: pull-image
+        run: |
+          if docker pull "$PREBUILT_IMAGE"; then
+            docker tag "$PREBUILT_IMAGE" "$IMAGE_TAG"
+            echo "pulled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pulled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare Dockerfile (fallback only)
+        if: steps.pull-image.outputs.pulled != 'true'
         run: |
           sudo apt-get update && sudo apt-get install -y python3-jinja2
           cd Telegram/build/docker/centos_env
@@ -341,23 +358,21 @@ jobs:
           echo "$DOCKERFILE" > Dockerfile
           rm -rf __pycache__
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
-        with:
-          tool-cache: true
-
-      - name: Set up Docker Buildx
+      - name: Set up Docker Buildx (fallback only)
+        if: steps.pull-image.outputs.pulled != 'true'
         id: setup-buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Cache Docker layers
+      - name: Cache Docker layers (fallback only)
+        if: steps.pull-image.outputs.pulled != 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/.buildx-cache
           key: linux-centos-env-${{ hashFiles('Telegram/build/docker/centos_env/**') }}
           restore-keys: linux-centos-env-
 
-      - name: Build environment container
+      - name: Build environment container (fallback only)
+        if: steps.pull-image.outputs.pulled != 'true'
         uses: docker/build-push-action@v6
         with:
           context: Telegram/build/docker/centos_env
@@ -366,7 +381,8 @@ jobs:
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
 
-      - name: Rotate Docker cache
+      - name: Rotate Docker cache (fallback only)
+        if: steps.pull-image.outputs.pulled != 'true'
         run: |
           rm -rf ${{ runner.temp }}/.buildx-cache
           mv ${{ runner.temp }}/.buildx-cache{-new,}

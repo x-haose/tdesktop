@@ -151,6 +151,8 @@ public:
 		HistoryItem *inject,
 		SearchRequestType type,
 		int fullCount);
+	void mergeLocalSearchResults(
+		const std::vector<not_null<HistoryItem*>> &messages);
 	void peerSearchReceived(Api::PeerSearchResult result);
 
 	[[nodiscard]] FilterId filterId() const;

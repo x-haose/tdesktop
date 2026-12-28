@@ -127,6 +127,100 @@ namespace {
 	return out.isEmpty() ? u"chat"_q : out;
 }
 
+void HandleCreateChannel(const QJsonObject &args, Fn<void(ToolResult)> done) {
+	const auto accounts = ResolveAccounts(args.value(u"account"_q));
+	if (accounts.empty()) {
+		done(Err(u"account not found"_q));
+		return;
+	}
+	const auto title = args.value(u"title"_q).toString().trimmed();
+	if (title.isEmpty()) {
+		done(Err(u"title is required"_q));
+		return;
+	}
+	const auto about = args.value(u"about"_q).toString().trimmed();
+	const auto username = CleanUsername(args.value(u"username"_q).toString());
+	const auto megagroup = args.value(u"megagroup"_q).toBool(false);
+	const auto session = accounts.front().session;
+	if (const auto rateErr = CheckRateLimit(session); !rateErr.isEmpty()) {
+		done(Err(rateErr));
+		return;
+	}
+	const auto weakSession = base::make_weak(session.get());
+	using Flag = MTPchannels_CreateChannel::Flag;
+	const auto flags = megagroup ? Flag::f_megagroup : Flag::f_broadcast;
+	session->api().request(MTPchannels_CreateChannel(
+		MTP_flags(flags),
+		MTP_string(title),
+		MTP_string(about),
+		MTPInputGeoPoint(),
+		MTPstring(),
+		MTPint()
+	)).done([=](const MTPUpdates &updates) {
+		if (!weakSession) {
+			done(Err(u"session closed"_q));
+			return;
+		}
+		session->api().applyUpdates(updates);
+		ChannelData *created = nullptr;
+		auto findChannel = [&](const MTPVector<MTPChat> &chats) {
+			for (const auto &c : chats.v) {
+				if (c.type() == mtpc_channel) {
+					const auto cid = ChannelId(c.c_channel().vid().v);
+					if (const auto peer = session->data().channelLoaded(cid)) {
+						created = peer;
+						break;
+					}
+				}
+			}
+		};
+		updates.match([&](const MTPDupdates &d) {
+			findChannel(d.vchats());
+		}, [&](const MTPDupdatesCombined &d) {
+			findChannel(d.vchats());
+		}, [](const auto &) {
+		});
+		if (!created) {
+			done(OkJson(QJsonObject{
+				{ u"ok"_q, true },
+				{ u"title"_q, title },
+				{ u"note"_q, u"channel created"_q },
+			}));
+			return;
+		}
+		const auto finishObj = [created, title](const QString &uname, const QString &unameErr) {
+			auto obj = QJsonObject{
+				{ u"ok"_q, true },
+				{ u"peer_id"_q, QString::number(created->id.value) },
+				{ u"chat_id"_q, qint64(PeerExternalId(created)) },
+				{ u"title"_q, created->name() },
+				{ u"username"_q, uname },
+			};
+			if (!unameErr.isEmpty()) {
+				obj.insert(u"username_error"_q, unameErr);
+			}
+			return OkJson(obj);
+		};
+		if (username.isEmpty()) {
+			done(finishObj(QString(), QString()));
+			return;
+		}
+		session->api().request(MTPchannels_UpdateUsername(
+			created->inputChannel(),
+			MTP_string(username)
+		)).done([=](const MTPBool &) {
+			done(finishObj(username, QString()));
+		}).fail([=](const MTP::Error &error) {
+			done(finishObj(QString(), error.type()));
+		}).send();
+	}).fail([=](const MTP::Error &error) {
+		if (weakSession) {
+			RecordFloodError(session, error);
+		}
+		done(Err(u"CreateChannel failed: %1"_q.arg(error.type())));
+	}).send();
+}
+
 void HandleResolveUsername(const QJsonObject &args, Fn<void(ToolResult)> done) {
 	const auto accounts = ResolveAccounts(args.value(u"account"_q));
 	if (accounts.empty()) {
@@ -1751,6 +1845,18 @@ void AppendExtraToolsList(QJsonArray &tools) {
 			{ u"chat_override_key"_q, Prop(u"string"_q, u"Optional chat_id, @username, or chat title key for a per-chat style override."_q) },
 			{ u"chat_override_prompt"_q, Prop(u"string"_q, u"Style override note for chat_override_key (pass empty string to remove override)."_q) },
 		}));
+
+	tools.append(MakeToolDef(
+		u"create_channel"_q,
+		u"Create a new broadcast channel or supergroup and optionally assign a public @username."_q,
+		{
+			{ u"title"_q, Prop(u"string"_q, u"Channel title."_q) },
+			{ u"about"_q, Prop(u"string"_q, u"Optional channel description."_q) },
+			{ u"username"_q, Prop(u"string"_q, u"Optional public @username to claim."_q) },
+			{ u"megagroup"_q, Prop(u"boolean"_q, u"Create a supergroup instead of a broadcast channel (default false)."_q) },
+			{ u"account"_q, Prop(u"string"_q, u"Optional account selector."_q) },
+		},
+		{ u"title"_q }));
 }
 
 bool TryExecuteExtraTool(
@@ -1830,6 +1936,9 @@ bool TryExecuteExtraTool(
 		return true;
 	} else if (name == u"set_reply_persona"_q) {
 		HandleSetReplyPersona(arguments, std::move(done));
+		return true;
+	} else if (name == u"create_channel"_q) {
+		HandleCreateChannel(arguments, std::move(done));
 		return true;
 	}
 	return false;
