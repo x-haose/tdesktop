@@ -145,11 +145,11 @@ jobs:
           ditto "$REPO_NAME/out/Release/Telegram.app" "$APP"
 
           APP_ENT="$REPO_NAME/Telegram/Telegram/Telegram.entitlements"
-          HELPER="$APP/Contents/Helpers/TelegramWidgetHelper.app"
+          HELPER="$APP/Contents/Helpers/TelegramWidgetHelper"
           HELPER_ENT="$REPO_NAME/Telegram/Telegram/TelegramWidgetHelperDirect.entitlements"
 
           strip -S -x "$APP/Contents/MacOS/Telegram"
-          [ -f "$HELPER/Contents/MacOS/TelegramWidgetHelper" ] && strip -S -x "$HELPER/Contents/MacOS/TelegramWidgetHelper"
+          [ -f "$HELPER" ] && strip -S -x "$HELPER"
 
           if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ]; then
             KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
@@ -165,7 +165,7 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN"
 
             IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep 'Developer ID Application:' | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-            [ -d "$HELPER" ] && codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$HELPER_ENT" "$HELPER"
+            [ -f "$HELPER" ] && codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$HELPER_ENT" "$HELPER"
             codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$APP_ENT" "$APP"
             codesign --verify --deep --strict "$APP"
 
@@ -181,7 +181,7 @@ jobs:
             fi
             security delete-keychain "$KEYCHAIN" || true
           else
-            [ -d "$HELPER" ] && codesign --force --sign - --options runtime --entitlements "$HELPER_ENT" "$HELPER"
+            [ -f "$HELPER" ] && codesign --force --sign - --options runtime --entitlements "$HELPER_ENT" "$HELPER"
             codesign --force --sign - --options runtime --entitlements "$APP_ENT" "$APP"
             codesign --verify --deep --strict "$APP"
           fi

@@ -59,13 +59,13 @@ APP="$STAGE/Telegram.app"
 ditto out/Release/Telegram.app "$APP"
 
 APP_ENT="$REPO_DIR/Telegram/Telegram/Telegram.entitlements"
-HELPER="$APP/Contents/Helpers/TelegramWidgetHelper.app"
+HELPER="$APP/Contents/Helpers/TelegramWidgetHelper"
 HELPER_ENT="$REPO_DIR/Telegram/Telegram/TelegramWidgetHelperDirect.entitlements"
 
 echo "==> Stripping debug symbols..."
 strip -S -x "$APP/Contents/MacOS/Telegram"
-if [[ -f "$HELPER/Contents/MacOS/TelegramWidgetHelper" ]]; then
-  strip -S -x "$HELPER/Contents/MacOS/TelegramWidgetHelper"
+if [[ -f "$HELPER" ]]; then
+  strip -S -x "$HELPER"
 fi
 
 if [[ -z "$IDENTITY" ]]; then
@@ -77,7 +77,7 @@ NOTARIZED="false"
 
 if [[ -n "$IDENTITY" ]]; then
   echo "==> Signing with Developer ID: $IDENTITY"
-  if [[ -d "$HELPER" ]]; then
+  if [[ -f "$HELPER" ]]; then
     codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$HELPER_ENT" "$HELPER"
   fi
   codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$APP_ENT" "$APP"
@@ -96,7 +96,7 @@ if [[ -n "$IDENTITY" ]]; then
   fi
 else
   echo "==> No Developer ID Application cert in keychain; signing ad-hoc..."
-  if [[ -d "$HELPER" ]]; then
+  if [[ -f "$HELPER" ]]; then
     codesign --force --sign - --options runtime --entitlements "$HELPER_ENT" "$HELPER"
   fi
   codesign --force --sign - --options runtime --entitlements "$APP_ENT" "$APP"
