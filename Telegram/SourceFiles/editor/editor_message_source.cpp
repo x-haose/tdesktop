@@ -87,9 +87,7 @@ namespace {
 } // namespace
 
 bool MessageForbidsRender(not_null<HistoryItem*> item) {
-	return item->isSponsored()
-		|| item->forbidsSaving()
-		|| !item->history()->peer->allowsForwarding();
+	return item->isSponsored();
 }
 
 bool CanRenderMessage(not_null<HistoryItem*> item) {

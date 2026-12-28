@@ -56,8 +56,6 @@ template <typename List>
 		Photos &photos) {
 	if (!item || !item->computeUnavailableReason().isEmpty()) {
 		return false;
-	} else if (item->forbidsSaving()) {
-		return true;
 	} else if (const auto media = item->media()) {
 		if (const auto photo = media->photo()) {
 			photos.emplace_back(photo, item->fullId());
