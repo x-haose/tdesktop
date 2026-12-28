@@ -45,7 +45,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             cat > /tmp/notes.md <<EOF
           ## Telegram Desktop AI Edition (${TAG})
 
@@ -61,6 +61,7 @@ jobs:
             - Built-in GitHub Releases auto-update checker & one-click updater
           EOF
             gh release create "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
               --target "${GITHUB_SHA}" \
               --title "Telegram Desktop AI Edition ${TAG}" \
               --notes-file /tmp/notes.md
@@ -189,7 +190,7 @@ jobs:
           OUT_ZIP="$RUNNER_TEMP/Telegram-macos-arm64.zip"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT_ZIP"
           (cd "$RUNNER_TEMP" && shasum -a 256 Telegram-macos-arm64.zip > Telegram-macos-arm64.zip.sha256)
-          gh release upload "$TAG" "$OUT_ZIP" "$RUNNER_TEMP/Telegram-macos-arm64.zip.sha256" --clobber
+          gh release upload "$TAG" "$OUT_ZIP" "$RUNNER_TEMP/Telegram-macos-arm64.zip.sha256" --repo "${GITHUB_REPOSITORY}" --clobber
 
   windows-x64:
     name: Build Windows (x64 Portable)
@@ -290,7 +291,7 @@ jobs:
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           $shaFile = "$zip.sha256"
           "$hash  Telegram-win64-portable.zip" | Out-File -Encoding ascii -NoNewline $shaFile
-          gh release upload $env:TAG $zip $shaFile --clobber
+          gh release upload $env:TAG $zip $shaFile --repo $env:GITHUB_REPOSITORY --clobber
 
   linux-x64:
     name: Build Linux (x64 Static)
@@ -370,4 +371,4 @@ jobs:
           strip -s "$RUNNER_TEMP/linux-stage/Telegram/Telegram" || true
           tar -cJf "$RUNNER_TEMP/Telegram-linux-x64.tar.xz" -C "$RUNNER_TEMP/linux-stage" Telegram
           (cd "$RUNNER_TEMP" && sha256sum Telegram-linux-x64.tar.xz > Telegram-linux-x64.tar.xz.sha256)
-          gh release upload "$TAG" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz.sha256" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz.sha256" --repo "${GITHUB_REPOSITORY}" --clobber
