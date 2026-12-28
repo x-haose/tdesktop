@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ai_bridge/ai_bridge_installer.h"
 #include "ai_bridge/ai_bridge_server.h"
 #include "ai_bridge/ai_bridge_settings.h"
+#include "ai_bridge/ai_bridge_updater.h"
 #include "ai_bridge/ai_bridge_waiter.h"
 #include "api/api_global_privacy.h"
 #include "apiwrap.h"
@@ -56,6 +57,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 
 #include <QtGui/QClipboard>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QGuiApplication>
 #include "ui/gl/gl_detection.h"
 #include "ui/layers/generic_box.h"
@@ -1653,6 +1655,93 @@ void BuildAiBridgeSection(SectionBuilder &builder) {
 				u"Stopped all active waits & watches"_q));
 		},
 		.keywords = { u"ai"_q, u"wait"_q, u"watch"_q, u"stop"_q, u"监控"_q, u"監控"_q, u"停止"_q },
+	});
+
+	const auto updateLabel = [] {
+		const auto info = AiBridge::LatestUpdateInfo();
+		if (info.checking) {
+			return AiBridgeTr(u"检查中..."_q, u"檢查中..."_q, u"Checking..."_q);
+		} else if (info.updateAvailable && !info.latestTag.isEmpty()) {
+			return AiBridgeTr(
+				u"发现新版 %1"_q,
+				u"發現新版 %1"_q,
+				u"Update %1"_q).arg(info.latestTag);
+		}
+		return info.currentTag;
+	};
+	builder.addButton({
+		.id = u"advanced/ai_bridge_check_updates"_q,
+		.title = rpl::single(AiBridgeTr(
+			u"检查自定义版更新 (GitHub)"_q,
+			u"檢查自訂版更新 (GitHub)"_q,
+			u"Check Custom Fork Updates (GitHub)"_q)),
+		.st = &st::settingsButtonNoIcon,
+		.label = rpl::single(rpl::empty)
+			| rpl::then(AiBridge::UpdateInfoChanges())
+			| rpl::map(updateLabel),
+		.onClick = [=] {
+			AiBridge::CheckForUpdates([=](AiBridge::UpdateInfo info) {
+				controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+					box->setTitle(rpl::single(AiBridgeTr(
+						u"自定义版更新"_q,
+						u"自訂版更新"_q,
+						u"Custom Fork Updates"_q)));
+					const auto statusText = !info.error.isEmpty()
+						? AiBridgeTr(
+							u"当前版本：%1\n检查失败：%2"_q,
+							u"目前版本：%1\n檢查失敗：%2"_q,
+							u"Current: %1\nCheck failed: %2"_q).arg(info.currentTag, info.error)
+						: info.updateAvailable
+						? AiBridgeTr(
+							u"当前版本：%1\n最新版本：%2\n\n%3"_q,
+							u"目前版本：%1\n最新版本：%2\n\n%3"_q,
+							u"Current: %1\nLatest: %2\n\n%3"_q).arg(
+								info.currentTag,
+								info.latestTag,
+								info.releaseNotes.left(600))
+						: AiBridgeTr(
+							u"当前已是最新版本：%1"_q,
+							u"目前已是最新版本：%1"_q,
+							u"You are up to date: %1"_q).arg(info.currentTag);
+					const auto label = box->addRow(object_ptr<Ui::FlatLabel>(
+						box,
+						rpl::single(statusText),
+						st::boxLabel));
+					if (info.updateAvailable && !info.assetUrl.isEmpty()) {
+						box->addButton(rpl::single(AiBridgeTr(
+							u"一键下载并安装"_q,
+							u"一鍵下載並安裝"_q,
+							u"Download & Install"_q)), [=] {
+							AiBridge::DownloadAndInstallUpdate(
+								info,
+								crl::guard(label, [=](int, QString msg) {
+									label->setText(msg);
+								}),
+								crl::guard(box, [=](bool ok, QString msg) {
+									label->setText(msg);
+									controller->showToast(msg);
+									if (ok) {
+										box->closeBox();
+									}
+								}));
+						});
+					}
+					box->addLeftButton(rpl::single(AiBridgeTr(
+						u"打开发布页"_q,
+						u"開啟發佈頁"_q,
+						u"Open Releases"_q)), [=] {
+						QDesktopServices::openUrl(QUrl(
+							info.htmlUrl.isEmpty()
+								? AiBridge::ReleasesPageUrl()
+								: info.htmlUrl));
+					});
+					box->addButton(tr::lng_close(), [=] {
+						box->closeBox();
+					});
+				}));
+			});
+		},
+		.keywords = { u"ai"_q, u"update"_q, u"release"_q, u"github"_q, u"更新"_q, u"版本"_q },
 	});
 
 	builder.addButton({

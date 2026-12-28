@@ -1,3 +1,26 @@
+# Telegram Desktop — AI Edition (`x-haose/tdesktop`)
+
+[![Latest Release](https://img.shields.io/github/v/release/x-haose/tdesktop?label=Download%20Release&color=2AABEE)](https://github.com/x-haose/tdesktop/releases/latest)
+[![Custom Release CI](https://github.com/x-haose/tdesktop/actions/workflows/custom-release.yml/badge.svg)](https://github.com/x-haose/tdesktop/actions/workflows/custom-release.yml)
+
+> **中文簡介**：基於官方 [telegramdesktop/tdesktop](https://github.com/telegramdesktop/tdesktop) 深度客製的 AI 增強版 Telegram Desktop（定期同步官方上游更新）。
+> **English**: An AI-native customized fork of official Telegram Desktop with an embedded single-binary MCP Server (39 tools), zero-polling reply waiting, owner tone/persona learning, one-click AI client setup, and built-in GitHub Releases auto-updater.
+
+### 核心增強功能 / Key Features
+
+- **內嵌單檔 AI Bridge（MCP Server，39 個工具）**：開箱即連 `http://127.0.0.1:27182/mcp`（無狀態 Streamable HTTP）與 `--mcp-stdio`，零外部依賴。
+- **一鍵接入主流 AI 客戶端**：在 **設定 → 進階 → AI 橋接（MCP）** 一鍵安裝 **Antigravity 插件**（MCP + Skill + 腳本）、**Claude Code**、**Cursor**、**Codex**、**Claude Desktop**。
+- **零輪詢事件驅動等回覆 & 跨會話監控**：`POST /wait`、`wait_for_reply`、`tg-wait`（8 秒防抖＋輸入狀態偵測，0 輪詢 0 Token），支援 `notify` / `draft` / `auto` 三種回覆模式與跨會話常駐監控 `watch_chat`。
+- **號主語氣／性格智慧學習**：`get_owner_style_profile` + `set_reply_persona`，支援「智慧學習 / 預設 / 自訂」與單會話語氣覆寫。
+- **無限制多帳號 & 解除防複製限制**：移除 3 帳號上限，解除受保護群組／頻道的複製、另存與截圖限制。
+- **智慧剪貼板與 Markdown 貼上**：多條混合訊息複製自動保留全文並把媒體替換為本機路徑；貼上 Markdown / HTML 自動轉成免費標準格式並智慧剝離誤套的外層引用框。
+- **內建 GitHub Releases 自動更新檢測**：支援啟動靜默檢查與設定頁一鍵下載、SHA-256 校驗及自動升級重啟。
+
+👉 **立即下載 / Download**: [GitHub Releases](https://github.com/x-haose/tdesktop/releases/latest)（支援 macOS `arm64`、Windows `x64`、Linux `x64`）
+📖 **詳細功能與簽名／發版說明**: [CUSTOM_FEATURES.md](CUSTOM_FEATURES.md)
+
+---
+
 # [Telegram Desktop][telegram_desktop] – Official Messenger
 
 This is the complete source code and the build instructions for the official [Telegram][telegram] messenger desktop client, based on the [Telegram API][telegram_api] and the [MTProto][telegram_proto] secure protocol.

@@ -104,11 +104,12 @@ else
 fi
 
 OUT_DIR="$(cd "$REPO_DIR/.." && pwd)"
-OUT_ZIP="$OUT_DIR/Telegram-arm64.zip"
-OUT_SHA="$OUT_DIR/Telegram-arm64.zip.sha256"
+OUT_ZIP="$OUT_DIR/Telegram-macos-arm64.zip"
+OUT_SHA="$OUT_DIR/Telegram-macos-arm64.zip.sha256"
 rm -f "$OUT_ZIP" "$OUT_SHA"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT_ZIP"
-(cd "$OUT_DIR" && shasum -a 256 Telegram-arm64.zip > Telegram-arm64.zip.sha256)
+(cd "$OUT_DIR" && shasum -a 256 Telegram-macos-arm64.zip > Telegram-macos-arm64.zip.sha256)
+cp -f "$OUT_ZIP" "$OUT_DIR/Telegram-arm64.zip"
 ls -lh "$OUT_ZIP" "$OUT_SHA"
 
 if [[ "$PUBLISH" != "true" ]]; then

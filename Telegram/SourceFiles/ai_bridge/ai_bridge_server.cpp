@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ai_bridge/ai_bridge_serializer.h"
 #include "ai_bridge/ai_bridge_settings.h"
 #include "ai_bridge/ai_bridge_tools.h"
+#include "ai_bridge/ai_bridge_updater.h"
 #include "ai_bridge/ai_bridge_waiter.h"
 #include "base/random.h"
 #include "base/timer.h"
@@ -532,6 +533,12 @@ void BridgeServer::handleHealth(QPointer<QTcpSocket> socket) {
 	obj.insert(u"locked"_q, Core::App().passcodeLocked());
 	obj.insert(u"active_waits"_q, ActiveWaitCount());
 	obj.insert(u"active_watches"_q, ActiveWatchCount());
+	const auto upd = LatestUpdateInfo();
+	obj.insert(u"version"_q, upd.currentTag);
+	if (upd.checked) {
+		obj.insert(u"latest_version"_q, upd.latestTag);
+		obj.insert(u"update_available"_q, upd.updateAvailable);
+	}
 	WriteJsonResponse(socket, 200, "OK", obj);
 }
 

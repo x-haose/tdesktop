@@ -751,6 +751,8 @@ PRIVATE
     ai_bridge/ai_bridge_tools_common.h
     ai_bridge/ai_bridge_tools_extra.cpp
     ai_bridge/ai_bridge_tools_extra.h
+    ai_bridge/ai_bridge_updater.cpp
+    ai_bridge/ai_bridge_updater.h
     ai_bridge/ai_bridge_waiter.cpp
     ai_bridge/ai_bridge_waiter.h
     core/external_control.cpp
@@ -3278,6 +3280,12 @@ PRIVATE
     TDESKTOP_API_HASH=${TDESKTOP_API_HASH}
     G_LOG_DOMAIN="Telegram"
 )
+if (AI_BRIDGE_RELEASE_TAG)
+    target_compile_definitions(Telegram
+    PRIVATE
+        AI_BRIDGE_RELEASE_TAG="${AI_BRIDGE_RELEASE_TAG}"
+    )
+endif()
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if (APPLE
