@@ -100,7 +100,7 @@ jobs:
           restore-keys: macos-arm64-release-libs-
 
       - name: Prepare Release Libraries
-        run: ./$REPO_NAME/Telegram/build/prepare/mac.sh skip-debug silent
+        run: ./$REPO_NAME/Telegram/build/prepare/mac.sh silent
 
       - name: Prune intermediate build files
         run: |
@@ -243,6 +243,11 @@ jobs:
           sdk: ${{ env.SDK }}
           toolset: '14.44'
 
+      - name: NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages"
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
       - name: Restore ThirdParty cache
         uses: actions/cache@v4
         with:
@@ -260,7 +265,11 @@ jobs:
       - name: Prepare Release Libraries
         run: |
           set CARGO_INCREMENTAL=0
-          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-debug silent
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+
+      - name: Free up disk space
+        shell: bash
+        run: bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
 
       - name: Configure & Build Release Telegram.exe (x64)
         env:
