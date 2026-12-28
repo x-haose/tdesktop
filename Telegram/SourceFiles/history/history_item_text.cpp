@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_item_text.h"
 
+#include "data/data_document.h"
 #include "data/data_forum_topic.h"
 #include "data/data_groups.h"
 #include "data/data_media_types.h"
@@ -224,6 +225,20 @@ PhotoData *SelectedCopyImage(not_null<HistoryItem*> item) {
 		&& item->computeUnavailableReason().isEmpty())
 		? media->photo()
 		: nullptr;
+}
+
+DocumentData *SelectedCopyDocument(not_null<HistoryItem*> item) {
+	const auto media = item->media();
+	if (!media
+		|| item->isService()
+		|| media->webpage()
+		|| media->ttlSeconds()
+		|| item->isMediaSensitive()
+		|| !item->computeUnavailableReason().isEmpty()) {
+		return nullptr;
+	}
+	const auto document = media->document();
+	return (document && !document->sticker()) ? document : nullptr;
 }
 
 bool SelectedCopyMediaBeforeText(
@@ -587,19 +602,44 @@ std::vector<not_null<Data::ForumTopic*>> TopicsForSelectedCopy(
 } // namespace
 
 bool HistorySelectedTextParts::empty() const {
-	return ranges::all_of(texts, &TextForMimeData::empty);
+	return images.empty()
+		&& ranges::all_of(texts, &TextForMimeData::empty);
 }
 
 TextForMimeData HistorySelectedTextParts::composed(
-		const base::flat_map<not_null<PhotoData*>, QString> &blocks) const {
+		const base::flat_map<not_null<PhotoData*>, QString> &blocks,
+		const base::flat_map<not_null<PhotoData*>, QString> &photoPaths,
+		const base::flat_map<
+			not_null<DocumentData*>,
+			QString> &documentPaths) const {
 	Expects(texts.size() == images.size() + 1);
 
 	auto result = texts.front();
 	for (auto i = 0, count = int(images.size()); i != count; ++i) {
 		const auto &image = images[i];
-		const auto j = blocks.find(image.photo);
-		if (j != end(blocks) && !j->second.isEmpty()) {
-			result.append(image.before).append(j->second).append(image.after);
+		auto mediaText = TextForMimeData();
+		if (image.photo) {
+			const auto p = photoPaths.find(not_null{ image.photo });
+			if (p != end(photoPaths) && !p->second.isEmpty()) {
+				mediaText = TextForMimeData::Simple(p->second);
+			}
+		} else if (image.document) {
+			const auto d = documentPaths.find(not_null{ image.document });
+			if (d != end(documentPaths) && !d->second.isEmpty()) {
+				mediaText = TextForMimeData::Simple(d->second);
+			}
+		}
+		if (mediaText.empty()) {
+			mediaText = image.fallback;
+		}
+		if (!mediaText.empty()) {
+			result.append(std::move(mediaText));
+		}
+		if (image.photo) {
+			const auto j = blocks.find(not_null{ image.photo });
+			if (j != end(blocks) && !j->second.isEmpty()) {
+				result.append(image.before).append(j->second).append(image.after);
+			}
 		}
 		result.append(base::duplicate(texts[i + 1]));
 	}
@@ -685,12 +725,20 @@ HistorySelectedTextParts HistoryItemTextForSelectedCopy(
 	if (mediaLabel.empty()) {
 		return TextParts(HistoryItemText(item));
 	}
-	auto mediaResult = TextParts(std::move(mediaLabel));
+	auto mediaResult = TextParts(TextForMimeData());
 	if (const auto photo = SelectedCopyImage(item)) {
 		AddImageSlot(mediaResult, {
 			.photo = photo,
+			.fallback = std::move(mediaLabel),
 			.before = u"\n"_q,
 		});
+	} else if (const auto document = SelectedCopyDocument(item)) {
+		AddImageSlot(mediaResult, {
+			.document = document,
+			.fallback = std::move(mediaLabel),
+		});
+	} else {
+		mediaResult = TextParts(std::move(mediaLabel));
 	}
 	auto textResult = media->document()
 		? media->clipboardText()
@@ -711,14 +759,37 @@ HistorySelectedTextParts HistoryGroupTextForSelectedCopy(
 	if (!counts.photos && !counts.videos && !counts.audios && !counts.files) {
 		return TextParts(std::move(textResult));
 	}
-	auto mediaResult = TextParts(SelectedCopyAlbumLabel(counts));
+	auto mediaResult = TextParts(TextForMimeData());
+	auto added = false;
 	for (const auto &item : group->items) {
+		const auto media = item->media();
+		if (!media) {
+			continue;
+		}
+		const auto mediaPointer = not_null{ media };
 		if (const auto photo = SelectedCopyImage(item)) {
+			if (added) {
+				mediaResult.texts.back().append(u"\n"_q);
+			}
 			AddImageSlot(mediaResult, {
 				.photo = photo,
+				.fallback = SelectedCopyMediaLabel(mediaPointer),
 				.before = u"\n"_q,
 			});
+			added = true;
+		} else if (const auto document = SelectedCopyDocument(item)) {
+			if (added) {
+				mediaResult.texts.back().append(u"\n"_q);
+			}
+			AddImageSlot(mediaResult, {
+				.document = document,
+				.fallback = SelectedCopyMediaLabel(mediaPointer),
+			});
+			added = true;
 		}
+	}
+	if (!added) {
+		mediaResult = TextParts(SelectedCopyAlbumLabel(counts));
 	}
 	const auto item = group->items.back();
 	const auto media = item->media();
@@ -729,27 +800,10 @@ HistorySelectedTextParts HistoryGroupTextForSelectedCopy(
 }
 
 HistorySelectedTextParts HistoryItemTextParts(not_null<HistoryItem*> item) {
-	const auto photo = SelectedCopyImage(item);
-	if (!photo) {
-		return TextParts(HistoryItemText(item));
+	if (SelectedCopyImage(item) || SelectedCopyDocument(item)) {
+		return HistoryItemTextForSelectedCopy(item);
 	}
-	const auto media = not_null{ item->media() };
-	if (SelectedCopyMediaBeforeText(item, media)) {
-		auto rest = HistoryItemText(item);
-		auto result = TextParts(TextForMimeData());
-		AddImageSlot(result, {
-			.photo = photo,
-			.after = rest.empty() ? QString() : u"\n\n"_q,
-		});
-		result.texts.back() = std::move(rest);
-		return result;
-	}
-	auto result = TextParts(HistoryItemMainText(item));
-	AddImageSlot(result, {
-		.photo = photo,
-		.before = u"\n\n"_q,
-	});
-	return AppendExtraCopyText(item, std::move(result));
+	return TextParts(HistoryItemText(item));
 }
 
 HistorySelectedTextParts HistorySelectedItemWrappedText(
@@ -819,8 +873,8 @@ HistorySelectedTextParts HistorySelectedItemsTextParts(
 	if (!richContext && entries.size() == 1) {
 		const auto &part = entries.front();
 		if (part.group) {
-			return TextParts(
-				HistoryGroupText(not_null<const Data::Group*>{ part.group }));
+			return HistoryGroupTextForSelectedCopy(
+				not_null<const Data::Group*>{ part.group });
 		}
 		return HistoryItemTextParts(part.item);
 	}

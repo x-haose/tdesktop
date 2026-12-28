@@ -2476,22 +2476,6 @@ bool ListWidget::showCopyMediaRestriction(not_null<HistoryItem*> item) {
 }
 
 bool ListWidget::hasCopyRestrictionForSelected() const {
-	if (hasCopyRestriction()) {
-		return true;
-	}
-	if (_selected.empty()) {
-		if ((_selectedTextItem && _selectedTextItem->forbidsForward())
-			|| _widgetSelection->copyRestricted()) {
-			return true;
-		}
-	}
-	for (const auto &[itemId, selection] : _selected) {
-		if (const auto item = session().data().message(itemId)) {
-			if (item->forbidsForward()) {
-				return true;
-			}
-		}
-	}
 	return false;
 }
 
@@ -4124,7 +4108,7 @@ void ListWidget::copySelectedText(bool withImageText) {
 		return;
 	}
 	auto text = getSelectedTextParts();
-	if (text.empty() && (!withImageText || text.images.empty())) {
+	if (text.empty()) {
 		return;
 	}
 	CopySelection({
@@ -7566,29 +7550,13 @@ void ConfirmSendNowSelectedItems(not_null<ListWidget*> widget) {
 CopyRestrictionType CopyRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		HistoryItem *item) {
-	return (peer->allowsForwarding() && (!item || !item->forbidsForward()))
-		? CopyRestrictionType::None
-		: peer->isUser()
-		? CopyRestrictionType::User
-		: peer->isBroadcast()
-		? CopyRestrictionType::Channel
-		: CopyRestrictionType::Group;
+	return CopyRestrictionType::None;
 }
 
 CopyRestrictionType CopyMediaRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		not_null<HistoryItem*> item) {
-	if (const auto all = CopyRestrictionTypeFor(peer, item)
-		; all != CopyRestrictionType::None) {
-		return all;
-	}
-	return !item->forbidsSaving()
-		? CopyRestrictionType::None
-		: peer->isUser()
-		? CopyRestrictionType::User
-		: peer->isBroadcast()
-		? CopyRestrictionType::Channel
-		: CopyRestrictionType::Group;
+	return CopyRestrictionType::None;
 }
 
 CopyRestrictionType SelectRestrictionTypeFor(

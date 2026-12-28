@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "iv/iv_rich_page.h"
 
+class DocumentData;
 class HistoryItem;
 class PhotoData;
 
@@ -22,7 +23,9 @@ struct HistorySelectedTextEntry {
 };
 
 struct HistorySelectedTextImage {
-	not_null<PhotoData*> photo;
+	PhotoData *photo = nullptr;
+	DocumentData *document = nullptr;
+	TextForMimeData fallback;
 	QString before;
 	QString after;
 };
@@ -33,7 +36,11 @@ struct HistorySelectedTextParts {
 
 	[[nodiscard]] bool empty() const;
 	[[nodiscard]] TextForMimeData composed(
-		const base::flat_map<not_null<PhotoData*>, QString> &blocks = {}) const;
+		const base::flat_map<not_null<PhotoData*>, QString> &blocks = {},
+		const base::flat_map<not_null<PhotoData*>, QString> &photoPaths = {},
+		const base::flat_map<
+			not_null<DocumentData*>,
+			QString> &documentPaths = {}) const;
 };
 
 TextForMimeData HistoryItemText(not_null<HistoryItem*> item);

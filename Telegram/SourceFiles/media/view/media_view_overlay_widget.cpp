@@ -1473,17 +1473,7 @@ QSize OverlayWidget::flipSizeByRotation(QSize size) const {
 }
 
 bool OverlayWidget::hasCopyMediaRestriction(bool skipPremiumCheck) const {
-	if (const auto story = _stories ? _stories->story() : nullptr) {
-		if (story->call()) {
-			return true;
-		}
-		return skipPremiumCheck
-			? !story->canDownloadIfPremium()
-			: !story->canDownloadChecked();
-	}
-	return (_history && !_history->peer->allowsForwarding())
-		|| (_message && _message->forbidsSaving())
-		|| _screenshotProtected;
+	return false;
 }
 
 bool OverlayWidget::showCopyMediaRestriction(bool skipPRemiumCheck) {
@@ -2355,10 +2345,7 @@ void OverlayWidget::fillContextMenuActions(
 			? &st::mediaMenuIconArchiveStory
 			: &st::mediaMenuIconSaveStory));
 	}
-	if ((!story || story->canDownloadChecked())
-		&& _document
-		&& !_document->filepath(true).isEmpty()
-		&& !(_message && _message->forbidsSaving())) {
+	if (_document && !_document->filepath(true).isEmpty()) {
 		const auto text = Platform::IsMac()
 			? tr::lng_context_show_in_finder(tr::now)
 			: tr::lng_context_show_in_folder(tr::now);
@@ -4010,12 +3997,18 @@ void OverlayWidget::copyMedia() {
 		auto image = transformedShownContent();
 		if (!image.isNull() || !filepath.isEmpty()) {
 			auto mime = std::make_unique<QMimeData>();
-			if (!image.isNull()) {
-				mime->setImageData(std::move(image));
-			}
-			if (!filepath.isEmpty() && !videoShown()) {
+			if (!filepath.isEmpty() && videoShown()) {
 				mime->setUrls({ QUrl::fromLocalFile(filepath) });
+				mime->setText(filepath);
 				KUrlMimeData::exportUrlsToPortal(mime.get());
+			} else {
+				if (!image.isNull()) {
+					mime->setImageData(std::move(image));
+				}
+				if (!filepath.isEmpty()) {
+					mime->setUrls({ QUrl::fromLocalFile(filepath) });
+					KUrlMimeData::exportUrlsToPortal(mime.get());
+				}
 			}
 			QGuiApplication::clipboard()->setMimeData(mime.release());
 		}

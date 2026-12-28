@@ -58,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/media/history_view_save_document_action.h"
 #include "history/view/media/history_view_web_page.h"
 #include "history/view/reactions/history_view_reactions_list.h"
+#include "history/view/history_view_copy_selection.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_list_widget.h"
 #include "history/view/history_view_reaction_preview.h"
@@ -1985,16 +1986,28 @@ void FillContextMenuItems(
 				result->addAction(tr::lng_context_copy_text(tr::now), [=] {
 					if (const auto item = owner->message(itemId)) {
 						if (!list->showCopyRestriction(item)) {
-							if (asGroup) {
-								if (const auto group = owner->groups().find(item)) {
-									TextUtilities::SetClipboardText(HistoryGroupText(group));
-									return;
-								}
-							}
-							Iv::SetRichBlocksClipboard(
-								HistoryItemText(item),
-								HistoryItemRichBlocks(item),
-								&item->history()->session());
+							const auto group = asGroup
+								? owner->groups().find(item)
+								: nullptr;
+							const auto entries = std::vector<
+								HistorySelectedTextEntry>{
+								{
+									.item = group
+										? group->items.back()
+										: not_null{ item },
+									.group = group,
+								},
+							};
+							CopySelection({
+								.show = list->controller()->uiShow(),
+								.session = &item->history()->session(),
+								.text = HistorySelectedItemsTextParts(
+									entries,
+									false),
+								.blocks = group
+									? Iv::RichPageBlocksSlice()
+									: HistoryItemRichBlocks(item),
+							});
 						}
 					}
 				}, &st::menuIconCopy);
@@ -3100,40 +3113,6 @@ void AddSelectRestrictionAction(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<HistoryItem*> item,
 		bool addIcon) {
-	const auto peer = item->history()->peer;
-	if ((peer->allowsForwarding() && !item->forbidsForward())
-		|| item->isSponsored()) {
-		return;
-	}
-	if (addIcon && !menu->empty()) {
-		menu->addSeparator();
-	}
-	const auto user = peer->asUser();
-	auto button = base::make_unique_q<Ui::Menu::MultilineAction>(
-		menu->menu(),
-		menu->st().menu,
-		st::historyHasCustomEmoji,
-		((addIcon && !user)
-			? st::historySponsoredAboutMenuLabelPosition
-			: st::historyHasCustomEmojiPosition),
-		(peer->isMegagroup()
-			? tr::lng_context_noforwards_info_group(tr::now, tr::rich)
-			: (peer->isChannel())
-			? tr::lng_context_noforwards_info_channel(tr::now, tr::rich)
-			: (user && user->isBot())
-			? tr::lng_context_noforwards_info_bot(tr::now, tr::rich)
-			: user
-			? ((user->flags() & UserDataFlag::NoForwardsMyEnabled)
-				? tr::lng_context_noforwards_info_mine(tr::now, tr::rich)
-				: tr::lng_context_noforwards_info_his(
-					tr::now,
-					lt_user,
-					tr::bold(user->shortName()),
-					tr::rich))
-			: tr::lng_context_noforwards_info_channel(tr::now, tr::rich)),
-		(addIcon && !user) ? &st::menuIconCopyright : nullptr);
-	button->setAttribute(Qt::WA_TransparentForMouseEvents);
-	menu->addAction(std::move(button));
 }
 
 void AddEphemeralMessageActions(
