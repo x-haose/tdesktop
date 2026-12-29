@@ -3136,6 +3136,9 @@ if (WIN32)
         target_link_options(Telegram PRIVATE /SUBSYSTEM:WINDOWS,6.01)
     endif()
 
+    # Static Qt6Network (used by AI Bridge updater) calls Win32 DnsQuery/DnsFree.
+    target_link_libraries(Telegram PRIVATE dnsapi)
+
     target_link_options(Telegram PRIVATE /PDBPAGESIZE:8192)
 elseif (APPLE)
     if (NOT DESKTOP_APP_USE_PACKAGED)
