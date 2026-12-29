@@ -306,16 +306,19 @@ jobs:
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
           TAG: ${{ needs.release-init.outputs.tag }}
         run: |
-          powershell -NoProfile -Command "Get-PSDrive C,D -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Drive {0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB)) }"
+          powershell -NoProfile -Command "Get-PSDrive C,D -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Drive {0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB)) }; $os = Get-CimInstance Win32_OperatingSystem; Write-Host ('RAM free/total: {0:N1}/{1:N1} GB, Virtual free/total: {2:N1}/{3:N1} GB' -f ($os.FreePhysicalMemory/1MB), ($os.TotalVisibleMemorySize/1MB), ($os.FreeVirtualMemory/1MB), ($os.TotalVirtualMemorySize/1MB))"
+          set "PATH=%TBUILD%\ThirdParty\Ninja;%PATH%"
+          where ninja || exit /b 1
           cd %TBUILD%\%REPO_NAME%\Telegram
-          call configure.bat x64 ^
+          call configure.bat ^
+            -G "Ninja Multi-Config" ^
             -D CMAKE_CONFIGURATION_TYPES=Release ^
             -D TDESKTOP_API_ID=%TDESKTOP_API_ID% ^
             -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH% ^
             -D AI_BRIDGE_RELEASE_TAG=%TAG% ^
             -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
-            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
-          cmake --build ..\out --config Release --target Telegram --parallel
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON || exit /b 1
+          cmake --build ..\out --config Release --target Telegram --parallel 2 || exit /b 1
 
       - name: Package & Upload Windows Portable Release
         shell: pwsh

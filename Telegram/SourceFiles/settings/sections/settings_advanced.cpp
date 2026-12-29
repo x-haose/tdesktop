@@ -1777,7 +1777,7 @@ void BuildAiBridgeSection(SectionBuilder &builder) {
 					updated.mode = *selectedMode;
 					updated.combineCustomWithSmart = combineCheck->checked();
 					updated.customPrompt = field->getLastText().trimmed();
-					AiBridge::SavePersonaConfig(updated);
+					(void)AiBridge::SavePersonaConfig(updated);
 					box->closeBox();
 					controller->showToast(AiBridgeTr(
 						u"已保存 AI 回复风格"_q,
