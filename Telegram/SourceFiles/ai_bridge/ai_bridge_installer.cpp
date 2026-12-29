@@ -494,7 +494,7 @@ Before drafting (`set_draft`) or sending (`send_message`) a reply on the user's 
 		&& WriteFileAtomic(dir + u"/scripts/tg-wait"_q, TgWaitScriptContent(), true, &err)
 		&& WriteFileAtomic(dir + u"/scripts/tg-watch"_q, TgWatchScriptContent(), true, &err);
 	if (ok && !QFileInfo::exists(PersonaConfigPath())) {
-		WriteFileAtomic(PersonaConfigPath(), DefaultPersonaJsonContent());
+		(void)WriteFileAtomic(PersonaConfigPath(), DefaultPersonaJsonContent());
 	}
 	if (!ok) {
 		return { .ok = false, .message = err, .path = dir };
@@ -528,7 +528,7 @@ Before drafting (`set_draft`) or sending (`send_message`) a reply on the user's 
 	}
 	if (alsoWriteSharedSkill) {
 		const auto skillDir = HomePath() + u"/.agents/skills/telegram"_q;
-		WriteFileAtomic(
+		(void)WriteFileAtomic(
 			skillDir + u"/SKILL.md"_q,
 			TelegramSkillMdContent());
 	}

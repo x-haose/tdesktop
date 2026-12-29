@@ -919,7 +919,7 @@ void HandleJoinChat(const QJsonObject &args, Fn<void(ToolResult)> done) {
 			session->api().joinChannel(
 				not_null{ channel },
 				ApiWrap::JoinChannelMode::Chats,
-				[=, done = std::move(done)]() mutable {
+				[=] {
 					done(OkJson({
 						{ u"joined"_q, true },
 						{ u"chat"_q, SerializeChatDetail(

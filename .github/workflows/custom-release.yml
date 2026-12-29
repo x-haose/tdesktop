@@ -54,11 +54,12 @@ jobs:
             - Unlimited logged-in accounts
             - Copy / save / select / screenshot restrictions removed
             - Smart media-aware clipboard copy & Markdown/HTML paste with outer blockquote unwrap
-            - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **39 tools**)
+            - Full Chinese search engine (Layer 1 CJK + Pinyin + Trad/Simp + Layer 2 local SQLite FTS5)
+            - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **42 tools**)
             - Zero-polling event-driven reply waiting (\`/wait\`, \`wait_for_reply\`, \`tg-wait\`) & cross-session watches (\`watch_chat\`)
             - Owner tone & persona learning (\`get_owner_style_profile\`, \`set_reply_persona\`)
             - One-click AI client installer in **Settings → Advanced → AI Bridge (MCP)**
-            - Built-in GitHub Releases auto-update checker & one-click updater
+            - Native **Version and Updates** GitHub Releases auto-updater with background pre-download & channel push
           EOF
             gh release create "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
@@ -304,11 +305,13 @@ jobs:
           TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
           TAG: ${{ needs.release-init.outputs.tag }}
         run: |
+          powershell -NoProfile -Command "Get-PSDrive C,D -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Drive {0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB)) }"
           cd %TBUILD%\%REPO_NAME%\Telegram
           call configure.bat x64 ^
             -D TDESKTOP_API_ID=%TDESKTOP_API_ID% ^
             -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH% ^
             -D AI_BRIDGE_RELEASE_TAG=%TAG% ^
+            -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
             -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
           cmake --build ..\out --config Release --target Telegram --parallel
 
