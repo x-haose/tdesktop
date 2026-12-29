@@ -752,6 +752,11 @@ fi
 			}
 			return;
 		}
+		// Portable archive wraps payload under Telegram\ (Telegram.exe + modules\x64\*).
+		const auto nestedRoot = extractDir + u"/Telegram"_q;
+		const auto copySource = QFileInfo::exists(nestedRoot + u"/Telegram.exe"_q)
+			? nestedRoot
+			: extractDir;
 		const auto targetDir = QCoreApplication::applicationDirPath();
 		const auto exePath = QCoreApplication::applicationFilePath();
 		const auto pid = qint64(QCoreApplication::applicationPid());
@@ -769,7 +774,7 @@ fi
 			"xcopy /E /Y /I \"%2\\*\" \"%3\\\" >nul\r\n"
 			"start \"\" \"%4\"\r\n"_q
 			.arg(pid)
-			.arg(QDir::toNativeSeparators(extractDir))
+			.arg(QDir::toNativeSeparators(copySource))
 			.arg(QDir::toNativeSeparators(targetDir))
 			.arg(QDir::toNativeSeparators(exePath));
 		bat.write(cmd.toUtf8());

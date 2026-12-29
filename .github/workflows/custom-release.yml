@@ -150,8 +150,9 @@ jobs:
           HELPER="$APP/Contents/Helpers/TelegramWidgetHelper"
           HELPER_ENT="$REPO_NAME/Telegram/Telegram/TelegramWidgetHelperDirect.entitlements"
 
+          # Note: TelegramWidgetHelper is already stripped & cdhash-pinned in POST_BUILD;
+          # never strip it again and always preserve its identifier when re-signing.
           strip -S -x "$APP/Contents/MacOS/Telegram"
-          [ -f "$HELPER" ] && strip -S -x "$HELPER"
 
           if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ]; then
             KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
@@ -167,7 +168,7 @@ jobs:
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN"
 
             IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep 'Developer ID Application:' | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-            [ -f "$HELPER" ] && codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$HELPER_ENT" "$HELPER"
+            [ -f "$HELPER" ] && codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier --entitlements "$HELPER_ENT" "$HELPER"
             codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$APP_ENT" "$APP"
             codesign --verify --deep --strict "$APP"
 
@@ -183,7 +184,7 @@ jobs:
             fi
             security delete-keychain "$KEYCHAIN" || true
           else
-            [ -f "$HELPER" ] && codesign --force --sign - --options runtime --entitlements "$HELPER_ENT" "$HELPER"
+            [ -f "$HELPER" ] && codesign --force --sign - --options runtime --preserve-metadata=identifier --entitlements "$HELPER_ENT" "$HELPER"
             codesign --force --sign - --options runtime --entitlements "$APP_ENT" "$APP"
             codesign --verify --deep --strict "$APP"
           fi
@@ -308,6 +309,7 @@ jobs:
           powershell -NoProfile -Command "Get-PSDrive C,D -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('Drive {0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB)) }"
           cd %TBUILD%\%REPO_NAME%\Telegram
           call configure.bat x64 ^
+            -D CMAKE_CONFIGURATION_TYPES=Release ^
             -D TDESKTOP_API_ID=%TDESKTOP_API_ID% ^
             -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH% ^
             -D AI_BRIDGE_RELEASE_TAG=%TAG% ^
@@ -321,10 +323,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-init.outputs.tag }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:TBUILD "$($env:REPO_NAME)\out\Release"
           $stage = Join-Path $env:RUNNER_TEMP "win-stage\Telegram"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item (Join-Path $out "Telegram.exe") $stage
+
+          # Match upstream Telegram/build/build.bat Portable layout:
+          #   Telegram\Telegram.exe
+          #   Telegram\modules\x64\TelegramWidgetHelper.exe
+          #   Telegram\modules\x64\d3d\d3dcompiler_47.dll
+          $exe = Join-Path $out "Telegram.exe"
+          $helper = Join-Path $out "modules\x64\TelegramWidgetHelper.exe"
+          $d3d = Join-Path $out "modules\x64\d3d\d3dcompiler_47.dll"
+          foreach ($req in @($exe, $helper, $d3d)) {
+            if (-not (Test-Path $req)) { throw "Missing required Windows release artifact: $req" }
+          }
+          Copy-Item $exe $stage
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "modules\x64\d3d") | Out-Null
+          Copy-Item $helper (Join-Path $stage "modules\x64\")
+          Copy-Item $d3d (Join-Path $stage "modules\x64\d3d\")
+
           $zip = Join-Path $env:RUNNER_TEMP "Telegram-win64-portable.zip"
           Compress-Archive -Path $stage -DestinationPath $zip -Force
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
@@ -421,9 +440,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-init.outputs.tag }}
         run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/linux-stage"
           mkdir -p "$RUNNER_TEMP/linux-stage/Telegram"
           cp out/Release/Telegram "$RUNNER_TEMP/linux-stage/Telegram/"
           strip -s "$RUNNER_TEMP/linux-stage/Telegram/Telegram" || true
+          # Match upstream Telegram/build/build.sh layout: include TelegramWidgetHelper
+          # verbatim (already stripped & SHA-256 pinned into Telegram during POST_BUILD).
+          if [ -f out/Release/TelegramHelpers/TelegramWidgetHelper ]; then
+            mkdir -p "$RUNNER_TEMP/linux-stage/Telegram/TelegramHelpers"
+            cp out/Release/TelegramHelpers/TelegramWidgetHelper "$RUNNER_TEMP/linux-stage/Telegram/TelegramHelpers/"
+          fi
           tar -cJf "$RUNNER_TEMP/Telegram-linux-x64.tar.xz" -C "$RUNNER_TEMP/linux-stage" Telegram
           (cd "$RUNNER_TEMP" && sha256sum Telegram-linux-x64.tar.xz > Telegram-linux-x64.tar.xz.sha256)
           gh release upload "$TAG" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz" "$RUNNER_TEMP/Telegram-linux-x64.tar.xz.sha256" --repo "${GITHUB_REPOSITORY}" --clobber

@@ -63,10 +63,8 @@ HELPER="$APP/Contents/Helpers/TelegramWidgetHelper"
 HELPER_ENT="$REPO_DIR/Telegram/Telegram/TelegramWidgetHelperDirect.entitlements"
 
 echo "==> Stripping debug symbols..."
+# TelegramWidgetHelper is already stripped & cdhash-pinned in POST_BUILD; never re-strip.
 strip -S -x "$APP/Contents/MacOS/Telegram"
-if [[ -f "$HELPER" ]]; then
-  strip -S -x "$HELPER"
-fi
 
 if [[ -z "$IDENTITY" ]]; then
   IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | grep 'Developer ID Application:' | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
@@ -78,7 +76,7 @@ NOTARIZED="false"
 if [[ -n "$IDENTITY" ]]; then
   echo "==> Signing with Developer ID: $IDENTITY"
   if [[ -f "$HELPER" ]]; then
-    codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$HELPER_ENT" "$HELPER"
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier --entitlements "$HELPER_ENT" "$HELPER"
   fi
   codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$APP_ENT" "$APP"
   codesign --verify --deep --strict "$APP"
@@ -97,7 +95,7 @@ if [[ -n "$IDENTITY" ]]; then
 else
   echo "==> No Developer ID Application cert in keychain; signing ad-hoc..."
   if [[ -f "$HELPER" ]]; then
-    codesign --force --sign - --options runtime --entitlements "$HELPER_ENT" "$HELPER"
+    codesign --force --sign - --options runtime --preserve-metadata=identifier --entitlements "$HELPER_ENT" "$HELPER"
   fi
   codesign --force --sign - --options runtime --entitlements "$APP_ENT" "$APP"
   codesign --verify --deep --strict "$APP"
@@ -132,7 +130,7 @@ cat > "$NOTES" <<EOF
     - Contacts / chats / channels / topics / settings support CJK arbitrary middle-substring matching, fullwidth punctuation splitting, Traditional↔Simplified equivalence, and full Pinyin / initials search
     - Embedded per-account **SQLite 3.54.1 FTS5** local message full-text index (non-blocking background writer, passive auto-indexing, rate-limited background history sync, Trad↔Simp, \`-exclude\`, seamlessly merged into native in-chat/global search & MCP \`search_messages\`)
   - **Native "Version and Updates" section** in **Settings → Advanced** wired to custom GitHub Releases (auto-update toggle, SHA-256 verification, one-click download & relaunch; never overwritten by stock Telegram)
-  - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **41 tools**, stateless Streamable HTTP + \`--mcp-stdio\`)
+  - Embedded single-binary **AI Bridge MCP Server** (\`http://127.0.0.1:27182/mcp\`, **42 tools**, stateless Streamable HTTP + \`--mcp-stdio\`)
   - Zero-polling event-driven reply waiting (\`/wait\`, \`wait_for_reply\`, \`tg-wait\`) with debounce & typing detection
   - Cross-session persistent chat watches (\`watch_chat\`, \`list_watches\`, \`unwatch_chat\`, \`tg-watch\`) with Antigravity auto-wakeup
   - Owner tone & persona learning (\`get_owner_style_profile\`, \`set_reply_persona\`, \`smart\` / \`default\` / \`custom\` modes)
